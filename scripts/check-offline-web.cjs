@@ -440,6 +440,73 @@ async function main() {
     await page.evaluate(() => toggleOrderSelection(false));
     await page.waitForFunction(() => document.querySelectorAll('#orderList .order-list-row.selected').length === 0 && !document.getElementById('orderSelectAll').checked);
     assert.ok(await page.$eval('#orderBulkStatus', select => select.options.length > 1), 'bulk target statuses are populated from the page rows');
+    // React 状态页签：11 个页签的 DOM 契约、真实点击切换筛选并高亮、closed 页签、类型筛选联动重置。
+    assert.deepEqual(await page.$$eval('#orderTabs .order-tab', tabs => tabs.map(tab => [tab.dataset.status, tab.dataset.closed || '', tab.textContent, tab.classList.contains('active'), tab.getAttribute('aria-pressed')])),
+      [['', '', '进行中', true, 'true'], ['exception', '', '异常优先', false, 'false'], ['group_active', '', '团购待使用', false, 'false'], ['pending_pay', '', '待支付', false, 'false'], ['pending_pickup', '', '待取衣', false, 'false'], ['received', '', '已收衣', false, 'false'], ['washing', '', '洗护中', false, 'false'], ['qc', '', '质检中', false, 'false'], ['pending_delivery', '', '待送回', false, 'false'], ['group_closed', '', '团购已使用/结束', false, 'false'], ['', 'true', '已完成/取消', false, 'false']]);
+    assert.equal(await page.$eval('#orderTabs .order-tab.active', tab => tab.className), 'order-tab active');
+    await page.click('#orderTabs .order-tab[data-status="pending_pay"]');
+    await page.waitForFunction(() => orderQueue.filters.status === 'pending_pay' && !orderQueue.filters.closed && !document.querySelector('#orderList .order-loading'));
+    assert.deepEqual(await page.$$eval('#orderTabs .order-tab[aria-pressed="true"]', tabs => tabs.map(tab => [tab.dataset.status, tab.dataset.closed || '', tab.textContent, tab.classList.contains('active'), tab.getAttribute('aria-pressed')])), [['pending_pay', '', '待支付', true, 'true']]);
+    await page.click('#orderTabs .order-tab[data-closed="true"]');
+    await page.waitForFunction(() => orderQueue.filters.closed && orderQueue.filters.status === '' && !document.querySelector('#orderList .order-loading'));
+    assert.deepEqual(await page.$$eval('#orderTabs .order-tab[aria-pressed="true"]', tabs => tabs.map(tab => [tab.dataset.status, tab.dataset.closed || '', tab.textContent, tab.classList.contains('active'), tab.getAttribute('aria-pressed')])), [['', 'true', '已完成/取消', true, 'true']]);
+    await page.click('#orderTabs .order-tab[data-status="exception"]');
+    await page.waitForFunction(() => orderQueue.filters.status === 'exception' && !document.querySelector('#orderList .order-loading'));
+    await page.select('#orderTypeFilter', 'group');
+    await page.waitForFunction(() => orderQueue.filters.type === 'group' && orderQueue.filters.status === '' && !document.querySelector('#orderList .order-loading'));
+    assert.deepEqual(await page.$$eval('#orderTabs .order-tab[aria-pressed="true"]', tabs => tabs.map(tab => [tab.dataset.status, tab.dataset.closed || '', tab.textContent, tab.classList.contains('active'), tab.getAttribute('aria-pressed')])), [['', '', '进行中', true, 'true']]);
+    await page.select('#orderTypeFilter', '');
+    await page.waitForFunction(() => orderQueue.filters.type === '' && !document.querySelector('#orderList .order-loading'));
+    // React 批量工具条：DOM 契约、全选框真实点击、目标状态受控且重载后保留、空目标/空勾选/取消确认均不发请求、
+    // 进行中禁用并防重复提交、真实流转恰好一次请求并复位。
+    assert.deepEqual(await page.$$eval('#orderListCard .order-bulk > *', kids => kids.map(kid => kid.tagName.toLowerCase() + '.' + kid.className.split(' ')[0] + (kid.id ? '#' + kid.id : ''))),
+      ['label.order-bulk-select-all', 'select.#orderBulkStatus', 'button.mini-btn', 'button.mini-btn', 'span.order-filter-note']);
+    assert.deepEqual(await page.$eval('#orderListCard .order-bulk button:nth-of-type(1)', button => [button.type, button.disabled, button.textContent]), ['button', false, '执行批量流转']);
+    await page.click('#orderSelectAll');
+    await page.waitForFunction(() => document.querySelectorAll('#orderList .order-list-row.selected').length === 10 && orderBulkView.allSelected);
+    await page.click('#orderSelectAll');
+    await page.waitForFunction(() => document.querySelectorAll('#orderList .order-list-row.selected').length === 0 && !orderBulkView.allSelected);
+    const bulkOption = await page.$eval('#orderBulkStatus', select => select.options[1].value);
+    await page.select('#orderBulkStatus', bulkOption);
+    assert.equal(await page.evaluate(() => orderBulkView.target), bulkOption);
+    await page.evaluate(() => loadOrderList());
+    await page.waitForFunction(() => !document.querySelector('#orderList .order-loading'));
+    assert.equal(await page.$eval('#orderBulkStatus', select => select.value), bulkOption, 'bulk target survives a list reload while still offered by the rows');
+    await page.evaluate(() => publishOrderBulk({ target: '' }));
+    await page.evaluate(() => bulkAdvanceOrders());
+    assert.equal(await page.$eval('#msg', el => el.textContent), '请先选择目标状态');
+    await page.select('#orderBulkStatus', bulkOption);
+    await page.evaluate(() => bulkAdvanceOrders());
+    assert.equal(await page.$eval('#msg', el => el.textContent), '请先勾选订单');
+    const bulkRowIndex = await page.evaluate(option => {
+      window.bulkStatusCalls = [];
+      window.bulkFetch = window.fetch;
+      // 状态流转请求挂起到 releaseBulk()，真实请求在释放后照常到达服务端。
+      window.fetch = (url, options) => /\/staff\/orders\/[^/]+\/status$/.test(String(url)) && options?.method === 'POST'
+        ? (window.bulkStatusCalls.push(String(url)), new Promise((resolve, reject) => { window.releaseBulk = () => window.bulkFetch(url, options).then(resolve, reject); }))
+        : window.bulkFetch(url, options);
+      window.bulkConfirm = window.confirm;
+      return staffOrders.findIndex(order => (order.nextStatuses || []).some(status => status.status === option));
+    }, bulkOption);
+    assert.ok(bulkRowIndex >= 0);
+    await page.click(`#orderList .order-list-row:nth-child(${bulkRowIndex + 1}) .order-check`);
+    await page.waitForFunction(() => selectedOrderIds.size === 1);
+    await page.evaluate(() => { window.confirm = () => false; });
+    await page.evaluate(() => bulkAdvanceOrders());
+    assert.equal(await page.evaluate(() => [window.bulkStatusCalls.length, orderBulkView.busy].join()), '0,false', 'declining the confirm sends nothing');
+    await page.evaluate(() => { window.confirm = () => true; });
+    await page.click('#orderListCard .order-bulk button:nth-of-type(1)');
+    await page.waitForFunction(() => orderBulkView.busy && window.bulkStatusCalls.length === 1);
+    assert.deepEqual(await page.$eval('#orderListCard .order-bulk button:nth-of-type(1)', button => [button.disabled, button.textContent]), [true, '处理中…']);
+    await page.evaluate(() => bulkAdvanceOrders());
+    assert.equal(await page.evaluate(() => window.bulkStatusCalls.length), 1, 'no second request while busy');
+    await page.evaluate(() => releaseBulk());
+    await page.waitForFunction(() => !orderBulkView.busy && !document.querySelector('#orderList .order-loading'));
+    assert.deepEqual(await page.$eval('#orderListCard .order-bulk button:nth-of-type(1)', button => [button.disabled, button.textContent]), [false, '执行批量流转']);
+    assert.equal(await page.evaluate(() => [window.bulkStatusCalls.length, selectedOrderIds.size, orderBulkView.allSelected].join()), '1,0,false');
+    const bulkToast = await page.$eval('#msg', el => el.textContent);
+    assert.ok(/^(已成功流转 1 笔订单至「.+」|批量完成：成功 \d 笔，失败 1 笔。)/.test(bulkToast), bulkToast);
+    await page.evaluate(() => { window.fetch = window.bulkFetch; window.confirm = window.bulkConfirm; delete window.releaseBulk; });
     // 分页：首页禁用上一页；页码按钮与下一页按钮均触发真实翻页。
     assert.equal(await page.$eval('#orderPagination .mini-btn:first-child', button => button.disabled), true);
     assert.equal(await page.$eval('#orderPagination .mini-btn:last-child', button => button.disabled), false);
@@ -650,7 +717,7 @@ async function main() {
     await page.evaluate(() => searchOfflineCustomers());
     assert.equal(await page.evaluate(() => offlineProfiles.length), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: tab pages parsed inside main and rendered at the top when switching (catalog/ext/member/content/team/stats/marketing/redeem), PASS: React garment entry form (controlled inputs persist drafts, add/remove rows, 50-row cap, photo upload failure/success/remove, controls disabled while saving, double submit sends once), React exception panel (form wired to legacy submit, remount with server values, read-only/loading/error states, close clears DOM), React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
+    console.log('PASS: tab pages parsed inside main and rendered at the top when switching (catalog/ext/member/content/team/stats/marketing/redeem), PASS: React garment entry form (controlled inputs persist drafts, add/remove rows, 50-row cap, photo upload failure/success/remove, controls disabled while saving, double submit sends once), React exception panel (form wired to legacy submit, remount with server values, read-only/loading/error states, close clears DOM), React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order status tabs and bulk toolbar (11-tab contract, real click switches filters and highlight, closed tab, type filter resets status, select-all click, controlled target kept across reload, empty target/selection/declined confirm send nothing, busy disables and blocks resubmit, one real transition request), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
   } finally { if (browser.connected) await browser.close().catch(error => console.error('Browser cleanup:', error.message)); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -518,19 +518,8 @@
         <input id="orderDateTo" type="date" aria-label="下单日期止" onchange="loadOrderList(1)">
         <button class="btn-primary" style="margin:0" onclick="lookupOrder()">查询订单</button>
       </div>
-      <div class="order-tabs" id="orderTabs">
-        <button class="order-tab active" data-status="" onclick="setOrderStatusFilter('')">进行中</button>
-        <button class="order-tab" data-status="exception" onclick="setOrderStatusFilter('exception')">异常优先</button>
-        <button class="order-tab" data-status="group_active" onclick="setOrderStatusFilter('group_active')">团购待使用</button>
-        <button class="order-tab" data-status="pending_pay" onclick="setOrderStatusFilter('pending_pay')">待支付</button>
-        <button class="order-tab" data-status="pending_pickup" onclick="setOrderStatusFilter('pending_pickup')">待取衣</button>
-        <button class="order-tab" data-status="received" onclick="setOrderStatusFilter('received')">已收衣</button>
-        <button class="order-tab" data-status="washing" onclick="setOrderStatusFilter('washing')">洗护中</button>
-        <button class="order-tab" data-status="qc" onclick="setOrderStatusFilter('qc')">质检中</button>
-        <button class="order-tab" data-status="pending_delivery" onclick="setOrderStatusFilter('pending_delivery')">待送回</button>
-        <button class="order-tab" data-status="group_closed" onclick="setOrderStatusFilter('group_closed')">团购已使用/结束</button>
-        <button class="order-tab" data-status="" data-closed="true" onclick="setOrderStatusFilter('closed')">已完成/取消</button>
-      </div>
+      <!-- 状态页签由 React（staff-ui/order-toolbar.jsx）根挂渲染；筛选状态在经典脚本 orderQueue.filters -->
+      <div class="order-tabs" id="orderTabs"></div>
     </div>
     <details class="card offline-order-card">
       <summary class="sec-title">线下顾客代录洗护订单</summary>
@@ -557,13 +546,8 @@
         <div><span class="order-eyebrow">ORDER QUEUE</span><h3 id="orderQueueHeading">订单处理队列</h3></div>
         <span class="order-filter-note" id="orderListCount">加载中</span>
       </header>
-      <div class="order-bulk" role="group" aria-label="订单批量操作">
-        <label class="order-bulk-select-all"><input class="order-check" type="checkbox" id="orderSelectAll" onchange="toggleOrderSelection(this.checked)">全选本页</label>
-        <select id="orderBulkStatus" aria-label="批量推进目标状态"><option value="">批量推进到…</option></select>
-        <button class="mini-btn" onclick="bulkAdvanceOrders()">执行批量流转</button>
-        <button class="mini-btn" onclick="loadOrderList()">刷新列表</button>
-        <span class="order-filter-note">团购订单仅查看购买与核销信息，状态变更通过原核销流程处理</span>
-      </div>
+      <!-- 批量工具条由 React（staff-ui/order-toolbar.jsx）根挂渲染；勾选与流转仍在经典脚本 -->
+      <div class="order-bulk" role="group" aria-label="订单批量操作"></div>
       <div class="order-list-head" aria-hidden="true"><span></span><span>订单 / 顾客</span><span>状态</span><span>支付 / 取送</span><span>件数 / 金额</span><span>下单时间</span><span>下单地址</span></div>
       <div id="orderList" aria-live="polite" aria-busy="false"></div>
       <nav class="order-pagination" id="orderPagination" aria-label="订单列表分页"></nav>
@@ -979,6 +963,7 @@
 <script type="module" src="staff-components/tabs.js"></script>
 <script type="module" src="staff-components/stats-kpi.js"></script>
 <script type="module" src="staff-components/order-queue.js"></script>
+<script type="module" src="staff-components/order-toolbar.js"></script>
 <script type="module" src="staff-components/stats-report.js"></script>
 <script type="module" src="staff-components/garment-queue.js"></script>
 <script type="module" src="staff-components/order-detail.js"></script>
@@ -1958,15 +1943,16 @@ function setOrderTypeFilter(type) {
   setOrderStatusFilter('');
 }
 
+/** 订单状态页签与批量工具条的呈现由 React（staff-ui/order-toolbar.jsx）渲染；这里只维护筛选与视图状态并派发事件。 */
+function publishOrderStatus() {
+  window.dispatchEvent(new CustomEvent('jf:order-status', { detail: { ...orderQueue.filters } }));
+}
+
 function setOrderStatusFilter(status) {
   const filters = orderQueue.filters;
   filters.closed = status === 'closed';
   filters.status = filters.closed ? '' : status;
-  document.querySelectorAll('#tab-order .order-tab').forEach(button => {
-    const active = filters.closed ? button.dataset.closed === 'true' : !button.dataset.closed && button.dataset.status === filters.status;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
+  publishOrderStatus();
   loadOrderList(1);
 }
 
@@ -2060,12 +2046,20 @@ function renderOrderList() {
 }
 
 function renderOrderBulkControls(rows) {
-  const bulk = document.getElementById('orderBulkStatus');
   const options = [...new Set(rows.flatMap(o => (o.nextStatuses || []).map(s => s.status)))];
-  const prev = bulk.value;
-  bulk.innerHTML = '<option value="">批量推进到…</option>' + options.map(status => `<option value="${esc(status)}">${esc(ORDER_STATUS_TEXT[status] || status)}</option>`).join('');
-  if (options.includes(prev)) bulk.value = prev;
-  document.getElementById('orderSelectAll').checked = rows.length > 0 && rows.every(o => selectedOrderIds.has(o.id));
+  const prev = orderBulkView.target;
+  publishOrderBulk({
+    options: options.map(status => ({ value: status, label: ORDER_STATUS_TEXT[status] || status })),
+    target: options.includes(prev) ? prev : '',
+    allSelected: rows.length > 0 && rows.every(o => selectedOrderIds.has(o.id)),
+  });
+}
+
+/** 批量工具条视图状态：目标状态下拉选项、当前选择、全选态、流转进行中。 */
+let orderBulkView = { options: [], target: '', allSelected: false, busy: false };
+function publishOrderBulk(patch = {}) {
+  orderBulkView = { ...orderBulkView, ...patch };
+  window.dispatchEvent(new CustomEvent('jf:order-bulk', { detail: { ...orderBulkView } }));
 }
 
 /** 订单队列视图状态由 React（staff-ui/order-queue.jsx）渲染：列表、分页、加载/空/失败状态。 */
@@ -2088,15 +2082,14 @@ function toggleOrderSelection(checked) {
 }
 
 async function bulkAdvanceOrders() {
-  const target = document.getElementById('orderBulkStatus').value;
+  if (orderBulkView.busy) return;
+  const target = orderBulkView.target;
   const orders = staffOrders.filter(o => selectedOrderIds.has(o.id));
   if (!target) return toast('请先选择目标状态', false);
   if (!orders.length) return toast('请先勾选订单', false);
   const targetText = ORDER_STATUS_TEXT[target] || target;
   if (!confirm(`将逐单尝试把 ${orders.length} 笔订单推进到「${targetText}」。每单独立校验，部分失败不会回滚成功订单，继续吗？`)) return;
-  const bulkButton = document.querySelector('#orderListCard .order-bulk button');
-  bulkButton.disabled = true;
-  bulkButton.textContent = '处理中…';
+  publishOrderBulk({ busy: true });
   const results = await Promise.all(orders.map(async o => {
     if (!(o.nextStatuses || []).some(s => s.status === target)) return { orderNo: o.orderNo, ok: false, reason: '当前状态不支持该流转' };
     try {
@@ -2107,8 +2100,7 @@ async function bulkAdvanceOrders() {
   }));
   const success = results.filter(r => r.ok).length;
   const failed = results.filter(r => !r.ok);
-  bulkButton.disabled = false;
-  bulkButton.textContent = '执行批量流转';
+  publishOrderBulk({ busy: false });
   selectedOrderIds.clear();
   await loadOrderList();
   if (failed.length) toast(`批量完成：成功 ${success} 笔，失败 ${failed.length} 笔。${failed.slice(0, 3).map(r => r.orderNo + '：' + r.reason).join('；')}`, false);
