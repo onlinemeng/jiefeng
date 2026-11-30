@@ -146,3 +146,6 @@
 @media (max-width: 768px) {
   .order-pagination .order-page-button { height: 40px; min-width: 40px; }
 }
+
+/* 异常处理面板的跟进说明文本域：原样式未给宽度，默认约 20 列，撑满表单列。 */
+#garmentExceptionPanel textarea { display: block; width: 100%; min-height: 96px; resize: vertical; }
