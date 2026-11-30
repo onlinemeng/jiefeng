@@ -1,7 +1,7 @@
 import { c as y, R as t } from "./styles-BFnsTFwN.mjs";
 import { r as b } from "./index-CoXBqsO-.mjs";
-import { c as h } from "./button-CK6qc6Um.mjs";
-import { c as i } from "./kit-Dta6O4uZ.mjs";
+import { c as h } from "./button-DA1MhC1_.mjs";
+import { c as i } from "./kit-DJVx03Zq.mjs";
 const g = { cash: "现金", wechat_offline: "微信线下支付", alipay_offline: "支付宝线下支付", other_offline: "其他线下方式", stored: "会员余额" }, N = /* @__PURE__ */ new Set(["exception", "refunding"]), f = /* @__PURE__ */ new Set(["completed", "cancelled"]), T = /* @__PURE__ */ new Set(["used", "refunded", "expired"]), w = "exception-badge", o = (e) => typeof window.fen == "function" ? window.fen(e) : "¥" + (e / 100).toFixed(2), s = (e) => String(e || "").slice(0, 16).replace("T", " "), A = (e) => typeof window.formatOrderAddress == "function" ? window.formatOrderAddress(e) : "", p = (e) => !!(e.customerProfileId || e.source && e.source !== "miniprogram");
 function F({ order: e, isGroupOrder: n, offline: a }) {
   const l = e.customer || {}, c = g[e.payment?.channel || e.payChannel] || e.payment?.channel || e.payChannel || "未收款", r = A(e.address), d = l.phone ? /* @__PURE__ */ t.createElement(t.Fragment, null, l.nickname || "顾客", " ", /* @__PURE__ */ t.createElement("a", { href: `tel:${l.phone}`, style: { color: "#16283F" } }, "📞 ", l.phone)) : /* @__PURE__ */ t.createElement(t.Fragment, null, l.nickname || "", l.nickname ? `（${l.id || e.userId || ""}）` : l.id || e.userId || "顾客信息未提供");

@@ -202,6 +202,31 @@ async function main() {
     await page.click('#exceptionResolutionForm button[type="submit"]');
     await page.waitForFunction(() => document.querySelector('#exceptionHistory')?.textContent.includes('顾客已确认处理结果'));
     assert.ok((await page.$eval('#exceptionHistory', el => el.textContent)).includes('已复检'));
+    // React 异常处理面板：保存成功后以服务端返回重新打开（seq 递增整体重挂载），非受控表单回到服务端最新值。
+    await page.waitForFunction(() => document.getElementById('exceptionStage')?.value === 'resolved' && document.getElementById('exceptionResult')?.value === '顾客已确认处理结果');
+    assert.equal(await page.$eval('#exceptionOwner', el => el.value), '浏览器责任店员');
+    assert.equal(await page.$eval('#exceptionResolutionForm button[type="submit"]', el => el.disabled), false);
+    assert.equal(await page.$$eval('#exceptionHistory .ops-task', rows => rows.length), 2);
+    // 只读态 / 加载中 / 历史失败 / 保存错误提示由视图状态驱动；关闭后 DOM 清空、面板隐藏。label 同时作为 seq（重挂载键）与衣物号（等待条件）。
+    const fixtureGarmentId = await page.evaluate(() => currentOrderGarments[0].id);
+    const panelFixture = (label, patch) => page.evaluate(view => publishExceptionPanel(view), { phase: 'open', seq: label, garment: { id: fixtureGarmentId, garmentNo: label, version: 3, statusText: '洗护中' }, writable: true, history: { phase: 'ready', rows: [] }, saving: false, saveError: '', ...patch });
+    const panelReady = label => page.waitForFunction(text => document.querySelector('#garmentExceptionPanel h3')?.textContent.includes(text), {}, label);
+    await panelFixture('只读样例', { writable: false });
+    await panelReady('只读样例');
+    assert.equal(await page.$eval('#exceptionResolutionForm button[type="submit"]', el => el.disabled), true);
+    assert.ok((await page.$eval('#garmentExceptionPanel .member-field-note', el => el.textContent)).includes('当前仅可查看历史。'));
+    assert.equal(await page.$eval('#exceptionHistory', el => el.textContent), '暂无跟进记录。');
+    await panelFixture('加载样例', { history: { phase: 'loading', message: '正在读取处理历史…' }, saving: true });
+    await panelReady('加载样例');
+    assert.equal(await page.$eval('#exceptionHistory', el => el.textContent), '正在读取处理历史…');
+    assert.equal(await page.$eval('#exceptionResolutionForm button[type="submit"]', el => el.disabled), true);
+    await panelFixture('失败样例', { history: { phase: 'error', message: '历史接口 503' }, saveError: '保存失败，请重试' });
+    await panelReady('失败样例');
+    assert.equal(await page.$eval('#exceptionHistory', el => el.textContent), '历史接口 503');
+    assert.equal(await page.$eval('#exceptionSaveError', el => el.textContent), '保存失败，请重试');
+    await page.click('#garmentExceptionPanel .member-close-button');
+    assert.equal(await page.$eval('#garmentExceptionPanel', panel => panel.classList.contains('hidden')), true);
+    assert.equal(await page.$eval('#garmentExceptionPanel', panel => panel.children.length), 0);
     await page.evaluate(async () => { await loadGarments(currentOrder.id); });
     assert.equal(await page.evaluate(() => currentOrderGarments[0].status), 'exception');
     assert.equal(await page.evaluate(() => currentOrderGarments[0].exceptionStage), 'resolved');
@@ -229,6 +254,12 @@ async function main() {
     await page.click('#garmentExceptionPanel .member-close-button');
     assert.equal(await page.$eval('#garmentExceptionPanel', panel => panel.classList.contains('hidden')), true);
     await page.evaluate(() => { window.savedOrderView = currentOrder; document.getElementById('orderNo').value = ''; showOrderList(); });
+    // 处理面板的平滑滚动可能仍在动画：先取消滚动并等两帧布局稳定，避免点击落空（时序抖动，非功能问题）。
+    const viewQueueButton = selector => {
+      document.querySelector(selector).scrollIntoView({ behavior: 'instant', block: 'center' });
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    };
+    await page.evaluate(viewQueueButton, `${exceptionRow} .mini-btn.ok`);
     await page.click(`${exceptionRow} .mini-btn.ok`);
     await page.waitForFunction(id => currentOrder?.id === id, {}, await page.evaluate(() => window.savedOrderView.id));
     // 空态：无匹配待办时显示引导，不残留任务行。
@@ -535,7 +566,7 @@ async function main() {
     await page.evaluate(() => searchOfflineCustomers());
     assert.equal(await page.evaluate(() => offlineProfiles.length), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
+    console.log('PASS: React exception panel (form wired to legacy submit, remount with server values, read-only/loading/error states, close clears DOM), React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
   } finally { if (browser.connected) await browser.close().catch(error => console.error('Browser cleanup:', error.message)); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

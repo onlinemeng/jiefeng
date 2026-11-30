@@ -983,6 +983,7 @@
 <script type="module" src="staff-components/garment-queue.js"></script>
 <script type="module" src="staff-components/order-detail.js"></script>
 <script type="module" src="staff-components/garment-list.js"></script>
+<script type="module" src="staff-components/exception-panel.js"></script>
 <script>
 const API = location.origin + '/api';
 let currentCode = '';
@@ -2163,34 +2164,40 @@ function publishGarmentQueue(view = garmentQueueView) {
   garmentQueueView = view;
   window.dispatchEvent(new CustomEvent('jf:garment-queue', { detail: view }));
 }
+/** 异常处理面板的视图状态，供 React（staff-ui/exception-panel.jsx）渲染；挂载重发用。 */
+let exceptionPanelView = { phase: 'closed' };
+function publishExceptionPanel(view = exceptionPanelView) {
+  exceptionPanelView = view;
+  window.dispatchEvent(new CustomEvent('jf:exception-panel', { detail: view }));
+}
+function closeGarmentException() {
+  ++exceptionPanelSeq;
+  document.getElementById('garmentExceptionPanel').classList.add('hidden');
+  publishExceptionPanel({ phase: 'closed' });
+}
 async function showGarmentException(garment) {
   const seq = ++exceptionPanelSeq;
   const panel = document.getElementById('garmentExceptionPanel'); panel.classList.remove('hidden');
   const task = garmentQueueTasks.find(item => item.garment?.id === garment.id);
   const writable = garment.status === 'exception' && !['completed','cancelled'].includes(task?.order?.status || currentOrder?.status);
-  panel.innerHTML = `<div class="member-detail-head"><h3>异常处理 · ${esc(garment.garmentNo)}</h3><button class="member-close-button" type="button" aria-label="关闭处理面板">×</button></div><p class="member-field-note">版本 ${Number(garment.version)} · ${esc(garment.statusText)}。保存跟进后，衣物仍须在订单详情中按可用步骤流转。</p><form id="exceptionResolutionForm" class="member-editor"><div class="member-form-grid"><div><label for="exceptionOwner">责任人</label><input id="exceptionOwner" maxlength="100" required></div><div><label for="exceptionStage">处理阶段</label><select id="exceptionStage">${Object.entries(EXCEPTION_STAGES).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></div><div class="ops-form-wide"><label for="exceptionResult">处理结果 / 跟进说明</label><textarea id="exceptionResult" maxlength="500" required rows="3"></textarea></div></div><p id="exceptionSaveError" class="form-error" role="alert"></p><div class="member-form-actions"><button class="btn-primary" type="submit" ${writable ? '' : 'disabled'}>保存处理记录</button></div></form><h4>处理历史</h4><div id="exceptionHistory">正在读取处理历史…</div>`;
-  panel.querySelector('.member-close-button').onclick = () => { ++exceptionPanelSeq; panel.classList.add('hidden'); };
-  panel.querySelector('#exceptionOwner').value = garment.exceptionOwner || '';
-  panel.querySelector('#exceptionStage').value = garment.exceptionStage || 'awaiting_review';
-  panel.querySelector('#exceptionResult').value = garment.exceptionResult || '';
-  if (!writable) panel.querySelector('.member-field-note').textContent += ' 当前仅可查看历史。';
-  panel.querySelector('form').onsubmit = async event => {
-    event.preventDefault(); const button = event.submitter; const error = panel.querySelector('#exceptionSaveError'); error.textContent = '';
-    const owner = panel.querySelector('#exceptionOwner').value.trim(); const result = panel.querySelector('#exceptionResult').value.trim();
-    if (!owner || !result) { error.textContent = '请填写责任人及处理结果。'; return; }
-    button.disabled = true;
-    try {
-      const res = await fetch(`${API}/staff/garments/${encodeURIComponent(garment.id)}/exception-resolution`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ owner, result, stage: panel.querySelector('#exceptionStage').value, expectedVersion: garment.version }) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '保存失败');
-      toast('异常处理记录已保存', true); await loadGarmentQueue(garmentQueuePage); await showGarmentException(data);
-    } catch (e) { if (seq === exceptionPanelSeq) error.textContent = e.message || '保存失败，请重试'; }
-    finally { if (seq === exceptionPanelSeq) button.disabled = false; }
-  };
+  publishExceptionPanel({ phase: 'open', seq, garment, writable, history: { phase: 'loading', message: '正在读取处理历史…' }, saving: false, saveError: '' });
   panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   try {
     const res = await fetch(`${API}/staff/garments/${encodeURIComponent(garment.id)}/exception-history`, { headers: headers() }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '读取失败'); if (seq !== exceptionPanelSeq) return;
     const rows = Array.isArray(data) ? data : data.items || data.history || [];
-    panel.querySelector('#exceptionHistory').innerHTML = rows.length ? rows.map(row => `<div class="ops-task"><div><b>${esc(EXCEPTION_STAGES[row.stage] || row.stage)}</b><p>${esc(row.result)}</p><small>处理人 ${esc(row.staffId || row.actor || row.operatorId || '—')} · 责任人 ${esc(row.owner)} · ${esc(formatProfileTime(row.createdAt))}${row.resolvedAt ? ' · 解决于 ' + esc(formatProfileTime(row.resolvedAt)) : ''}</small></div></div>`).join('') : '<p class="coupon-meta">暂无跟进记录。</p>';
-  } catch (e) { if (seq === exceptionPanelSeq) panel.querySelector('#exceptionHistory').textContent = e.message || '历史加载失败'; }
+    publishExceptionPanel({ ...exceptionPanelView, history: { phase: 'ready', rows } });
+  } catch (e) { if (seq === exceptionPanelSeq) publishExceptionPanel({ ...exceptionPanelView, history: { phase: 'error', message: e.message || '历史加载失败' } }); }
+}
+/** 保存跟进记录：校验、请求与过期判断在此；React 只负责把表单值原样传入。 */
+async function submitGarmentException(garment, { owner, result, stage }) {
+  if (!owner || !result) { publishExceptionPanel({ ...exceptionPanelView, saveError: '请填写责任人及处理结果。' }); return; }
+  const seq = exceptionPanelSeq;
+  publishExceptionPanel({ ...exceptionPanelView, saving: true, saveError: '' });
+  try {
+    const res = await fetch(`${API}/staff/garments/${encodeURIComponent(garment.id)}/exception-resolution`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ owner, result, stage, expectedVersion: garment.version }) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '保存失败');
+    toast('异常处理记录已保存', true); await loadGarmentQueue(garmentQueuePage); await showGarmentException(data);
+  } catch (e) { if (seq === exceptionPanelSeq) publishExceptionPanel({ ...exceptionPanelView, saveError: e.message || '保存失败，请重试' }); }
+  finally { if (seq === exceptionPanelSeq) publishExceptionPanel({ ...exceptionPanelView, saving: false }); }
 }
 async function openGarmentOrder(key) {
   if (!key) return;

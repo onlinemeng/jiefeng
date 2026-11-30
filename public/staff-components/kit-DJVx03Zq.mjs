@@ -1,5 +1,5 @@
 import { R as n } from "./styles-BFnsTFwN.mjs";
-import { B as s, c as m } from "./button-CK6qc6Um.mjs";
+import { B as s, c as m } from "./button-DA1MhC1_.mjs";
 function p(e, t, ...a) {
   const r = window[e];
   if (typeof r == "function") return r(...a);
