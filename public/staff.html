@@ -570,6 +570,8 @@
     </section>
     <section class="card hidden" id="orderInfoCard" aria-labelledby="oTitle">
       <div class="order-detail-heading"><span class="order-eyebrow">ORDER DETAIL</span><span>订单详情与处理</span></div>
+      <!-- 标题/元信息/状态/时间轴/操作区由 React（staff-ui/order-detail.jsx）经 portal 渲染到下列固定 ID 节点 -->
+      <div id="orderDetailMount" hidden></div>
       <div class="coupon-name" id="oTitle"></div>
       <div class="coupon-meta" id="oMeta"></div>
       <div id="oStatus"></div>
@@ -582,9 +584,11 @@
       <div class="g-sec" id="orderGarmentSection">
         <div class="g-section-heading">
           <div><label>衣物追踪 · 逐件建档</label><div class="g-order-context" id="gOrderContext">当前订单：等待加载…</div></div>
-          <div class="g-review-state" id="gReviewState">建档复核：待复核</div>
+          <div class="g-review-state" id="gReviewState"></div>
         </div>
-        <div class="g-flow" id="gFlow" aria-label="衣物建档流程"><span data-step="intake">1 确认收衣</span><span data-step="entry">2 逐件建档</span><span data-step="review">3 整单复核</span></div>
+        <!-- 汇总/流程步骤/复核状态/档案列表由 React（staff-ui/garment-list.jsx）经 portal 渲染；录入表单 #gForm 仍为经典脚本 -->
+        <div class="g-flow" id="gFlow" aria-label="衣物建档流程"></div>
+        <div id="garmentListMount" hidden></div>
         <div id="gSummary" class="g-summary" aria-live="polite"></div>
         <div id="gList"></div>
         <div id="gForm"></div>
@@ -977,6 +981,8 @@
 <script type="module" src="staff-components/order-queue.js"></script>
 <script type="module" src="staff-components/stats-report.js"></script>
 <script type="module" src="staff-components/garment-queue.js"></script>
+<script type="module" src="staff-components/order-detail.js"></script>
+<script type="module" src="staff-components/garment-list.js"></script>
 <script>
 const API = location.origin + '/api';
 let currentCode = '';
@@ -1160,6 +1166,14 @@ async function lookupOrder() {
 }
 
 let orderDetailRequestId = 0;
+let orderDetailSeq = 0;
+/** 订单详情视图状态，供 React 重挂载后重新发布。 */
+let orderDetailView = null;
+function publishOrderDetail(view = orderDetailView) {
+  if (!view) return;
+  orderDetailView = view;
+  window.dispatchEvent(new CustomEvent('jf:order-detail', { detail: view }));
+}
 
 function showOrderList() {
   // 状态筛选、刷新或回到列表时，作废未完成的详情请求，避免迟到响应重新打开详情。
@@ -1192,85 +1206,17 @@ async function loadOrder(noOrId) {
     currentOrder = data;
     currentOrderGarments = [];
     document.getElementById('gPrintAllBtn').disabled = true;
-    // 下单用户：昵称/电话（有电话则可直接拨打），兜底显示用户ID
     const isGroupOrder = data.orderType === 'group';
     document.getElementById('washOrderActionsGrid').classList.toggle('hidden', isGroupOrder);
     document.getElementById('orderGarmentSection').classList.toggle('hidden', isGroupOrder);
     document.getElementById('oTimeline').classList.remove('hidden');
-    const c = data.customer || {};
     const isOfflineOrder = Boolean(data.customerProfileId || data.source && data.source !== 'miniprogram');
-    const custText = c.phone
-      ? `${esc(c.nickname || '顾客')} <a href="tel:${esc(c.phone)}" style="color:#16283F">📞 ${esc(c.phone)}</a>`
-      : `${esc(c.nickname || '')}${c.nickname ? '（' + esc(c.id || data.userId || '') + '）' : esc(c.id || data.userId || '顾客信息未提供')}`;
-    const orderItemText = isGroupOrder
-      ? `${data.groupName || '团购套餐'} · 券码 ${data.couponCode || ''}`
-      : (data.items || []).map(i => i.name + '×' + Number(i.qty || 0)).join('、');
-    document.getElementById('oTitle').textContent = `${data.orderNo} · ${orderItemText}`;
-    document.getElementById('oMeta').innerHTML =
-      `订单类型：${isGroupOrder ? '小程序团购订单' : isOfflineOrder ? '门店代录洗护订单' : '小程序洗护订单'}<br>` +
-      `顾客：${custText}<br>` +
-      (!isGroupOrder && isOfflineOrder ? `来源：${esc(data.source || '门店代录')} · 创建人：${esc(data.createdBy || '未记录')}<br>收款方式：${esc(({ cash: '现金', wechat_offline: '微信线下支付', alipay_offline: '支付宝线下支付', other_offline: '其他线下方式', stored: '会员余额' })[data.payment?.channel || data.payChannel] || data.payment?.channel || data.payChannel || '未收款')}<br>` + (data.payment ? `原实收：${fen(data.payment.amountFen)} · 收款时间：${esc((data.payment.paidAt || '').slice(0, 16).replace('T', ' '))} · 收款店员：${esc(data.payment.staffId || '未记录')}<br>收款说明：${esc(data.payment.note || '无')}<br>` + (data.payment.status === 'refunded' ? `退款时间：${esc((data.payment.refundedAt || '').slice(0, 16).replace('T', ' '))} · 退款店员：${esc(data.payment.refundedBy || '未记录')}<br>退款原因：${esc(data.payment.refundNote || '无')}<br>` : '') : '') : '') +
-      (isGroupOrder
-        ? `团购套餐：${esc(data.groupName || '团购套餐')}<br>套餐内容：${Number(data.itemCount) || 1} 件 · 有效期至 ${esc(data.groupValidTo || '以券面为准')}<br>购买渠道：${esc(data.payChannel === 'stored' ? '会员卡余额' : data.payChannel === 'wxpay' ? '微信支付' : '记录未标明')}<br>`
-        : `取送：${data.pickupType === 'home' ? '上门取送' : '到店自送'}<br>` +
-          (data.pickupType === 'home' ? `<div><b>预约取衣：</b>${data.etaText ? esc(data.etaText) : '未记录预约时段'}</div>` : '') +
-          (data.pickupType === 'home' ? `<div class="order-detail-address"><b>下单地址：</b>${formatOrderAddress(data.address) ? esc(formatOrderAddress(data.address)) : '未填写地址'}${data.address && data.address.contact ? ' · 联系人：' + esc(data.address.contact) : ''}${data.address && data.address.phone ? ' · 电话：' + esc(data.address.phone) : ''}</div>` : '')) +
-      `金额：${fen(data.payableFen)}（${data.payStatus === 'paid' ? '已支付' : data.payStatus === 'refunded' ? '已退款' : '未支付'}）<br>` +
-      (isGroupOrder && data.couponCode ? `团购券码：${esc(data.couponCode)}<br>` : '') +
-      (isGroupOrder && data.usedAt ? `核销时间：${esc(data.usedAt.slice(0, 16).replace('T', ' '))}<br>` : '') +
-      (data.remark ? `顾客下单备注：${esc(data.remark)}<br>` : '') +
-      `下单：${(data.createdAt || '').slice(0, 16).replace('T', ' ')}`;
+    // 标题/元信息/状态/时间轴/操作区由 React（staff-ui/order-detail.jsx）渲染；这里只回填备注、控制显隐并下发数据。
     document.getElementById('oStaffNote').value = data.staffNote || '';
     document.querySelector('#orderInfoCard .order-note-box').classList.toggle('hidden', isGroupOrder);
-    const timeline = document.getElementById('oTimeline');
-    timeline.innerHTML = isGroupOrder
-      ? `<span>购买成功 · ${esc((data.purchasedAt || data.createdAt || '').slice(0, 16).replace('T', ' '))}</span>${data.usedAt ? `<span>${esc(data.statusText)} · ${esc(data.usedAt.slice(0, 16).replace('T', ' '))}</span>` : ''}`
-      : (data.timeline || []).map(log => `<span>${esc(log.statusText)} · ${esc((log.at || '').slice(0, 16).replace('T', ' '))}</span>`).join('') || '<span>暂无状态记录</span>';
-    const terminal = ['completed', 'cancelled'].includes(data.status);
-    document.getElementById('oStatus').innerHTML =
-      `<span class="status ${data.status === 'exception' || data.status === 'refunding' ? 'exception-badge' : terminal || isGroupOrder && ['used', 'refunded', 'expired'].includes(data.status) ? 'status-used' : 'status-active'}">${esc(data.statusText)}</span>`;
-    // 状态推进按钮：非法流转由服务端兜底，这里只渲染可选项
-    const box = document.getElementById('oActions');
-    box.innerHTML = '';
-    (data.nextStatuses || []).forEach(ns => {
-      const b = document.createElement('button');
-      b.className = ns.status === 'exception' || ns.status === 'cancelled' ? 'btn-line' : 'btn-gold';
-      b.textContent = '转为：' + ns.statusText;
-      b.onclick = () => advanceOrder(ns.status, ns.statusText);
-      box.appendChild(b);
-    });
-    if (isOfflineOrder && data.payStatus === 'unpaid' && data.status === 'pending_pay') {
-      const payBox = document.createElement('div'); payBox.className = 'offline-payment-box';
-      if (data.customerProfileId) {
-        const balanceBox = document.createElement('div'); balanceBox.className = 'offline-payment-box';
-        balanceBox.innerHTML = '<b>会员余额支付</b><div class="muted" style="margin:8px 0" id="staffBalanceSummary">正在查询档案余额…</div><button type="button" class="btn-gold" id="staffBalancePayBtn" disabled>余额支付</button>';
-        balanceBox.querySelector('#staffBalancePayBtn').onclick = () => payStaffOrderBalance(data.id);
-        box.appendChild(balanceBox);
-        loadStaffOrderBalance(data.id);
-      }
-      payBox.innerHTML = `<label>登记实际线下收款</label><div class="ext-row"><select id="offlinePayChannel"><option value="cash">现金</option><option value="wechat_offline">微信线下支付</option><option value="alipay_offline">支付宝线下支付</option><option value="other_offline">其他线下方式</option></select><input id="offlinePayAmount" type="number" min="0.01" step="0.01" value="${(Number(data.payableFen || 0) / 100).toFixed(2)}" aria-label="实收金额"></div><input id="offlinePayNote" maxlength="100" placeholder="收款说明（选填）"><button type="button" class="btn-primary" id="offlinePaySubmit" onclick="recordOfflinePayment()">确认已收款</button><div class="coupon-meta">仅在顾客实际完成支付后登记，金额须与应付金额一致。</div>`;
-      box.appendChild(payBox);
-    }
-    // 已支付且未终态：提供退款并取消（资金侧独立入口，不走普通状态流转）
-    if (data.payStatus === 'paid' && !terminal) {
-      if (!isGroupOrder) {
-        const rb = document.createElement('button');
-        rb.className = 'btn-line';
-        rb.textContent = isOfflineOrder ? '登记已线下退款' : '退款并取消';
-        rb.onclick = refundOrder;
-        box.appendChild(rb);
-        const refundHint = document.createElement('div');
-        refundHint.className = 'coupon-meta';
-        refundHint.textContent = isOfflineOrder ? '请先实际退还顾客款项，再填写原因登记。此操作只记录退款，不发起资金退还。' : '当前仅更新系统账务状态并退回优惠券，尚未接入微信原路退款。';
-        box.appendChild(refundHint);
-      }
-    }
-    if (data.payStatus === 'refunded') {
-      const tag = document.createElement('div');
-      tag.className = 'coupon-meta';
-      tag.textContent = `已退款 ${fen(data.paidFen)}`;
-      box.appendChild(tag);
-    }
+    publishOrderDetail({ seq: ++orderDetailSeq, order: data });
+    // 余额支付摘要仍由经典脚本查询并直接写入操作区节点（与原实现一致）。
+    if (isOfflineOrder && data.payStatus === 'unpaid' && data.status === 'pending_pay' && data.customerProfileId) loadStaffOrderBalance(data.id);
     if (requestId !== orderDetailRequestId) return;
     showOrderDetail();
     document.getElementById('gForm').innerHTML = '';
@@ -1285,12 +1231,17 @@ const G_CATEGORIES = ['外套', '上衣', '裤装', '裙服', '家纺', '鞋包'
 let currentOrderGarments = [];
 let currentGarmentRevision = 0;
 let garmentListRequestId = 0;
+/** 衣物追踪视图状态，供 React 重挂载后重新发布。 */
+let garmentListView = { phase: 'idle' };
+function publishGarmentList(view = garmentListView) {
+  garmentListView = view;
+  window.dispatchEvent(new CustomEvent('jf:garment-list', { detail: view }));
+}
 const GARMENT_DRAFT_PREFIX = 'jf_staff_garment_draft:';
 
 async function loadGarments(orderId) {
   const requestId = ++garmentListRequestId;
-  const box = document.getElementById('gList');
-  box.innerHTML = '<div class="g-loading">正在读取衣物档案…</div>';
+  publishGarmentList({ phase: 'loading' });
   document.getElementById('gOrderContext').textContent = `当前订单：${currentOrder?.orderNo || orderId}`;
   try {
     const res = await fetch(`${API}/staff/orders/${orderId}/garment-workspace`, { headers: headers() });
@@ -1302,12 +1253,11 @@ async function loadGarments(orderId) {
     restoreGarmentDrafts(orderId);
   } catch (e) {
     if (requestId !== garmentListRequestId || currentOrder?.id !== orderId) return;
-    box.innerHTML = `<div class="g-load-error">${esc(e.message || '网络异常，未能加载衣物档案')} <button class="mini-btn" type="button" onclick="loadGarments(currentOrder.id)">重试</button></div>`;
+    publishGarmentList({ phase: 'error', orderId: currentOrder?.id, message: e.message || '网络异常，未能加载衣物档案' });
   }
 }
 
 function renderGarmentList(list, review = {}) {
-  const box = document.getElementById('gList');
   const rows = Array.isArray(list) ? list : [];
   currentOrderGarments = rows;
   currentGarmentRevision = Number(review.revision || 0);
@@ -1316,79 +1266,15 @@ function renderGarmentList(list, review = {}) {
   const reviewed = reviewStatus === 'reviewed';
   const summary = review.summary || rows.reduce((acc, g) => { acc[g.status] = (acc[g.status] || 0) + 1; return acc; }, {});
   const expected = Number(review.expectedCount || rows.length);
-  document.getElementById('gSummary').innerHTML = `<span><strong>${rows.length}</strong> / ${expected || rows.length} 件已建档</span><span>洗护中 ${summary.washing || 0}</span><span>质检 ${summary.qc || 0}</span><span>打包 ${summary.packing || 0}</span><span>完成 ${summary.done || 0}</span><span>异常 ${summary.exception || 0}</span><span class="g-revision">档案版本 ${currentGarmentRevision}</span>`;
-  document.querySelectorAll('#gFlow [data-step]').forEach(step => {
-    const name = step.dataset.step;
-    const done = name === 'intake' ? !['pending_pay','pending_pickup'].includes(currentOrder?.status) : name === 'entry' ? rows.length > 0 : name === 'review' ? reviewed : rows.length > 0 && rows.every(g => g.status === 'done');
-    const active = name === 'intake' ? ['pending_pay','pending_pickup'].includes(currentOrder?.status) : name === 'entry' ? !rows.length : name === 'review' ? rows.length > 0 && !reviewed : rows.length > 0 && reviewed && !done;
-    step.className = done ? 'done' : active ? 'active' : '';
-  });
-  box.innerHTML = rows.length ? '' : '<div class="g-empty"><b>本单尚未建档</b><span>确认实际收衣件数后，从“添加一件”开始逐件记录品类、特征与照片。</span></div>';
-  document.getElementById('gReviewState').textContent = `建档复核：${reviewed ? '已复核' : '待复核'}${review.garmentReviewedAt ? ' · ' + review.garmentReviewedAt.slice(0, 16).replace('T', ' ') : ''}`;
   document.getElementById('gReviewBtn').disabled = rows.length === 0 || reviewed || ['completed','cancelled'].includes(currentOrder?.status);
-  rows.forEach(g => {
-    const div = document.createElement('div');
-    div.className = 'g-item';
-    const head = document.createElement('div');
-    head.className = 'g-item-head';
-    const title = document.createElement('span');
-    title.innerHTML = `<b>${esc(g.garmentNo)}</b> · ${esc(g.category)}${g.desc ? '（' + esc(g.desc) + '）' : ''}`;
-    const status = document.createElement('span');
-    status.className = `status ${g.status === 'done' ? 'status-used' : 'status-active'}`;
-    status.textContent = g.statusText;
-    head.append(title, status);
-    div.appendChild(head);
-    const photos = Array.isArray(g.photoUrls) ? g.photoUrls : [];
-    const thumbs = document.createElement('div');
-    thumbs.className = 'g-thumbs';
-    photos.forEach(u => {
-      const img = document.createElement('img');
-      img.src = u; img.className = 'g-thumb'; img.alt = `${g.garmentNo} 衣物照片`;
-      img.onclick = () => window.open(u, '_blank', 'noopener');
-      thumbs.appendChild(img);
-    });
-    const photoLabel = document.createElement('span');
-    photoLabel.className = 'g-photo-count';
-    photoLabel.textContent = `照片 ${photos.length}/9`;
-    thumbs.appendChild(photoLabel);
-    div.appendChild(thumbs);
-    const tracking = document.createElement('div');
-    tracking.className = 'g-audit';
-    const lastLog = Array.isArray(g.statusLogs) && g.statusLogs.length ? g.statusLogs[g.statusLogs.length - 1] : null;
-    tracking.textContent = `档案版本 ${g.version || 1} · 状态更新 ${g.statusUpdatedAt ? g.statusUpdatedAt.slice(0, 16).replace('T', ' ') : '—'}${g.statusNote ? ' · 说明：' + g.statusNote : ''}${lastLog ? ' · 操作：' + (lastLog.staffId || '店员') : ''}`;
-    div.appendChild(tracking);
-    const actions = document.createElement('div');
-    actions.className = 'g-item-actions';
-    const printBtn = document.createElement('button');
-    printBtn.type = 'button'; printBtn.className = 'mini-btn'; printBtn.textContent = '打印水洗唛';
-    printBtn.onclick = () => printGarmentLabels([g]); actions.appendChild(printBtn);
-    const photoBtn = document.createElement('label');
-    photoBtn.className = 'mini-btn g-photo-btn';
-    photoBtn.textContent = '补拍 / 更新资料';
-    const picker = document.createElement('input');
-    picker.type = 'file'; picker.accept = 'image/*'; picker.capture = 'environment'; picker.multiple = true;
-    picker.onchange = () => updateGarmentPhotos(g, picker);
-    photoBtn.appendChild(picker); actions.appendChild(photoBtn);
-    const exceptionBtn = document.createElement('button');
-    exceptionBtn.type = 'button'; exceptionBtn.className = 'mini-btn'; exceptionBtn.textContent = '异常处理历史';
-    exceptionBtn.onclick = () => showGarmentException(g); actions.appendChild(exceptionBtn);
-    (g.nextStatuses || []).forEach(ns => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'mini-btn' + (ns.status === 'exception' ? ' warn' : '');
-      b.textContent = '→' + ns.statusText;
-      b.onclick = () => advanceGarment(g, ns.status, ns.statusText);
-      actions.appendChild(b);
-    });
-    div.appendChild(actions);
-    const audit = Array.isArray(g.photoAudit) ? g.photoAudit : [];
-    if (audit.length) {
-      const last = audit[audit.length - 1];
-      const meta = document.createElement('div'); meta.className = 'g-audit';
-      meta.textContent = `最近补拍：${last.uploadedAt ? last.uploadedAt.slice(0, 16).replace('T', ' ') : ''} · ${last.staffId || '店员'} · ${last.purpose || '补拍'}`;
-      div.appendChild(meta);
-    }
-    box.appendChild(div);
+  // 流程步骤状态与原实现逐项等价：先算 done，再算 active。
+  const notIntake = ['pending_pay','pending_pickup'].includes(currentOrder?.status);
+  const steps = {};
+  [['intake', !notIntake, notIntake], ['entry', rows.length > 0, !rows.length], ['review', reviewed, rows.length > 0 && !reviewed]].forEach(([name, done, active]) => {
+    steps[name] = done ? 'done' : active ? 'active' : '';
   });
+  // 汇总/步骤/复核文案/档案列表由 React（staff-ui/garment-list.jsx）渲染；currentOrderGarments 仍是流转与打印的数据来源。
+  publishGarmentList({ phase: 'ready', orderId: currentOrder?.id, items: rows, summary, expected, reviewed, reviewedAt: review.garmentReviewedAt || '', revision: currentGarmentRevision, steps });
 }
 
 /* Code 39 仅使用衣物编号包含的数字、大写字母和连字符；无需外部打印插件。 */

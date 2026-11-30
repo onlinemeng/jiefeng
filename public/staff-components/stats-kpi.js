@@ -1,4 +1,4 @@
-import { c as m, R as t } from "./styles-DrLtljP8.mjs";
+import { c as m, R as t } from "./styles-BFnsTFwN.mjs";
 const l = [
   ["stOrders", "今日订单", "笔"],
   ["stRevenue", "今日收入", "元"],

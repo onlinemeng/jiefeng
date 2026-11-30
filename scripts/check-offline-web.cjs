@@ -81,13 +81,26 @@ async function main() {
     // 重试返回同一订单：相同请求编号再次请求必须仍为当前订单。
     const repeated = await page.evaluate(async pending => offlineRequest('/staff/orders/offline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...pending.payload, clientRequestId: pending.key }) }), pending);
     assert.equal(repeated.id, order.id);
+    // React 订单详情：待支付时渲染取消按钮与线下收款框；收款框金额默认等于应付金额，按钮真实调用经典脚本（金额不符只在前端拦截）。
+    assert.deepEqual(await page.$$eval('#oActions > button', buttons => buttons.map(button => [button.className, button.textContent])), [['btn-line', '转为：已取消']]);
+    assert.equal(await page.$eval('#offlinePayAmount', el => el.value), (order.payableFen / 100).toFixed(2));
+    await page.evaluate(() => { document.getElementById('offlinePayAmount').value = '1.00'; });
+    await page.click('#offlinePaySubmit');
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(await page.evaluate(() => currentOrder.payStatus), 'unpaid');
+    assert.equal(await page.$eval('#offlinePaySubmit', el => el.disabled), false);
+    await page.evaluate(fen => { document.getElementById('offlinePayAmount').value = (fen / 100).toFixed(2); }, order.payableFen);
     await page.evaluate(() => { document.getElementById('offlinePayNote').value = '浏览器现金收款'; });
     await page.evaluate(() => Promise.all([recordOfflinePayment(), recordOfflinePayment()]));
     assert.equal(await page.evaluate(() => currentOrder.payStatus), 'paid');
     assert.equal(await page.$eval('#orderInfoCard', el => el.classList.contains('hidden')), false);
     assert.ok((await page.$eval('#oMeta', el => el.textContent)).includes('浏览器现金收款'));
-    // 收衣建档后可单件或整单打印 50×30mm 水洗唛，打印不修改衣物状态。
-    await page.evaluate(() => advanceOrder('received', '已收衣'));
+    // 收款后订单重新发布（seq 递增整体重挂载）：收款框消失，出现“转为：已收衣”与线下退款入口。
+    assert.equal(await page.$('#offlinePaySubmit'), null);
+    assert.deepEqual(await page.$$eval('#oActions > button', buttons => buttons.map(button => [button.className, button.textContent])), [['btn-gold', '转为：已收衣'], ['btn-line', '转为：异常'], ['btn-line', '登记已线下退款']]);
+    assert.ok((await page.$eval('#oActions', el => el.textContent)).includes('此操作只记录退款，不发起资金退还'));
+    // 点击 React 渲染的推进按钮：桥接必须把 status/statusText 原样传给经典脚本 advanceOrder。
+    await page.click('#oActions button.btn-gold');
     await page.waitForFunction(() => currentOrder && currentOrder.status === 'received');
     await page.evaluate(() => {
       addGarmentRow();
@@ -119,6 +132,12 @@ async function main() {
     await page.evaluate(() => { window.fetch = window.originalFetch; });
     assert.equal(await page.$eval('#gPrintAllBtn', el => el.disabled), false);
     assert.equal(await page.$$eval('#gList .g-item-actions button', buttons => buttons.filter(button => button.textContent === '打印水洗唛').length), 1);
+    // React 衣物列表：汇总、流程步骤、复核状态与档案行来自同一视图状态；补拍 input 由 React 渲染并交给经典脚本处理上传。
+    assert.ok((await page.$eval('#gSummary', el => el.textContent)).includes('1 / 1 件已建档'));
+    assert.deepEqual(await page.$$eval('#gFlow [data-step]', steps => steps.map(step => [step.dataset.step, step.className])), [['intake', 'done'], ['entry', 'done'], ['review', 'active']]);
+    assert.equal(await page.$eval('#gReviewState', el => el.textContent), '建档复核：待复核');
+    assert.deepEqual(await page.$$eval('#gList .g-item[data-garment-id]', rows => rows.map(row => row.dataset.garmentId)), await page.evaluate(() => currentOrderGarments.map(garment => garment.id)));
+    assert.equal(await page.$$eval('#gList .g-item .jf-photo-btn input[type="file"]', inputs => inputs.length), 1);
     await page.evaluate(() => {
       window.originalOpen = window.open;
       window.printVerification = { html: '', printed: false };
@@ -161,7 +180,12 @@ async function main() {
     assert.notEqual(await page.evaluate(() => currentGarmentRevision), 999);
     await page.evaluate(() => reviewGarments());
     await page.waitForFunction(() => document.getElementById('gReviewState').textContent.includes('已复核'));
-    await page.evaluate(() => advanceGarment(currentOrderGarments[0], 'washing', '洗护中'));
+    assert.deepEqual(await page.$$eval('#gFlow [data-step]', steps => steps.map(step => [step.dataset.step, step.className])), [['intake', 'done'], ['entry', 'done'], ['review', 'done']]);
+    // 点击档案行里 React 渲染的“→洗护中”：桥接必须把 garment/status/statusText 原样传给经典脚本 advanceGarment。
+    const garmentButtons = '#gList .g-item .g-item-actions button';
+    const washingIndex = await page.evaluate(selector => [...document.querySelectorAll(selector)].findIndex(button => button.textContent === '→洗护中'), garmentButtons);
+    assert.ok(washingIndex >= 0, 'garment row exposes the washing transition');
+    await (await page.$$(garmentButtons))[washingIndex].click();
     await page.waitForFunction(() => currentOrderGarments[0]?.status === 'washing');
     assert.equal(await page.evaluate(() => currentOrderGarments[0].version), 2);
     assert.equal(await page.evaluate(() => currentOrderGarments[0].statusLogs.length), 1);
@@ -511,7 +535,7 @@ async function main() {
     await page.evaluate(() => searchOfflineCustomers());
     assert.equal(await page.evaluate(() => offlineProfiles.length), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
+    console.log('PASS: React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
   } finally { if (browser.connected) await browser.close().catch(error => console.error('Browser cleanup:', error.message)); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
