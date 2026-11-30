@@ -17,8 +17,23 @@ async function main() {
   try {
     await page.setViewport({ width: 1280, height: 1000 });
     await page.goto(target.href, { waitUntil: 'networkidle0' });
+    // 布局回归：页签容器必须由解析器留在 main 内。曾有 </section> 误写成 </div>，使商品/外部券/会员/装修/店员/数据/营销被顶出 main、
+    // 落到满高 .layout 下方（切页签时整屏空白），且密钥锁定态也藏不住它们。
+    const layoutPages = () => page.evaluate(() => [...document.querySelectorAll('.tab-page')].map(p => ({ id: p.id, inMain: !!p.closest('#workspace'), hidden: p.classList.contains('hidden'), top: Math.round(p.getBoundingClientRect().top) })));
+    const expectPages = ['tab-redeem', 'tab-order', 'tab-catalog', 'tab-ext', 'tab-member', 'tab-content', 'tab-team', 'tab-stats', 'tab-marketing'];
+    let pages = await layoutPages();
+    assert.deepEqual(pages.map(p => p.id), expectPages);
+    assert.ok(pages.every(p => p.inMain), 'every .tab-page must be parsed inside #workspace: ' + JSON.stringify(pages));
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.tab-page')].filter(p => getComputedStyle(p).display !== 'none').map(p => p.id)), [], 'locked layout hides all tab pages');
     await page.type('#staffKey', 'offline-verification-only');
     await page.evaluate(() => saveKey());
+    for (const name of expectPages.map(id => id.slice(4))) {
+      await page.evaluate(tab => switchTab(tab), name);
+      pages = await layoutPages();
+      assert.deepEqual(pages.filter(p => !p.hidden).map(p => p.id), ['tab-' + name], name + ' shows exactly its own page');
+      assert.ok(pages.every(p => p.inMain), name + ' keeps every page inside #workspace');
+      assert.ok(pages.find(p => p.id === 'tab-' + name).top < 160, name + ' content starts at the top of the main area, got top=' + pages.find(p => p.id === 'tab-' + name).top);
+    }
     await page.evaluate(() => switchTab('order'));
     await page.waitForFunction(() => offlineProducts.length > 0);
     await page.evaluate(() => { document.querySelector('.offline-order-card').open = true; document.getElementById('offlineCustomerQuery').value = '13800000001'; });
@@ -635,7 +650,7 @@ async function main() {
     await page.evaluate(() => searchOfflineCustomers());
     assert.equal(await page.evaluate(() => offlineProfiles.length), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: React garment entry form (controlled inputs persist drafts, add/remove rows, 50-row cap, photo upload failure/success/remove, controls disabled while saving, double submit sends once), React exception panel (form wired to legacy submit, remount with server values, read-only/loading/error states, close clears DOM), React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
+    console.log('PASS: tab pages parsed inside main and rendered at the top when switching (catalog/ext/member/content/team/stats/marketing/redeem), PASS: React garment entry form (controlled inputs persist drafts, add/remove rows, 50-row cap, photo upload failure/success/remove, controls disabled while saving, double submit sends once), React exception panel (form wired to legacy submit, remount with server values, read-only/loading/error states, close clears DOM), React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
   } finally { if (browser.connected) await browser.close().catch(error => console.error('Browser cleanup:', error.message)); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
