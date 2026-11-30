@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+certs/
+*.log
+uploads/
+# 本地产物：验收截图、构建校验输出、临时目录
+artifacts/
+.tmp/

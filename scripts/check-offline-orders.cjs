@@ -1,0 +1,357 @@
+// 本地隔离验证：强制内存后端，仅监听随机回环端口；不连接数据库或支付平台。
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const root = path.resolve(__dirname, '..');
+Object.assign(process.env, { DATABASE_URL: '', WECHAT_APPSECRET: '', NODE_ENV: 'test', STAFF_KEY: 'offline-verification-only' });
+require(path.join(root, 'node_modules/ts-node')).register({ project: path.join(root, 'tsconfig.json') });
+require(path.join(root, 'node_modules/reflect-metadata'));
+const { NestFactory } = require(path.join(root, 'node_modules/@nestjs/core'));
+const { ValidationPipe } = require(path.join(root, 'node_modules/@nestjs/common'));
+const { AppModule } = require(path.join(root, 'src/app.module'));
+const { OrdersService } = require(path.join(root, 'src/orders/orders.service'));
+const { MemberAccountService } = require(path.join(root, 'src/marketing/member-account.service'));
+
+async function main() {
+  const app = await NestFactory.create(AppModule, { logger: false });
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  app.setGlobalPrefix('api');
+  if (process.argv.includes('--serve')) app.useStaticAssets(path.join(root, 'public'));
+  await app.listen(0, '127.0.0.1');
+  const base = await app.getUrl();
+  let checks = 0;
+  let keepAlive = false;
+  const admin = { 'x-staff-key': process.env.STAFF_KEY };
+  const auth = token => ({ Authorization: `Bearer ${token}` });
+  async function request(url, method = 'GET', data, headers = admin, expected) {
+    const response = await fetch(`${base}/api${url}`, { method, headers: { 'Content-Type': 'application/json', ...headers }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
+    const body = await response.json();
+    if (expected) assert.equal(response.status, expected, `${method} ${url}: ${JSON.stringify(body)}`);
+    else assert.ok(response.ok, `${method} ${url}: ${JSON.stringify(body)}`);
+    checks++;
+    return body;
+  }
+  let key = 0;
+  const draft = (profile, product, extra = {}) => ({ clientRequestId: `verify-offline-request-${++key}`, customerProfileId: profile.id, items: [{ productId: product.id, qty: 2 }], pickupType: 'store', ...extra });
+  try {
+    await request('/staff/customers?q=13', 'GET', undefined, {}, 403);
+    // Express 默认路由大小写不敏感，大小写变化不得绕过全局门店鉴权。
+    await request('/STAFF/customers?q=13', 'GET', undefined, {}, 403);
+    await request('/staff/orders/offline', 'POST', {}, {}, 403);
+    // 形似 /staff 的其他路径不是门店端路由，不应因前缀误判而进入守卫。
+    await request('/staffing/customers?q=13', 'GET', undefined, {}, 404);
+    const customer = await request('/auth/login', 'POST', { code: 'verify-customer' }, {});
+    const clerk = await request('/auth/login', 'POST', { code: 'verify-clerk' }, {});
+    const linkStatus = await request('/member-account/link-status', 'GET', undefined, auth(customer.token));
+    assert.equal(linkStatus.linked, false); assert.equal(linkStatus.bindingAvailable, false); assert.equal(linkStatus.status, 'unavailable');
+    await request('/member-account/link-status', 'GET', undefined, {}, 401);
+    await request('/staff/member-accounts/online-ledger', 'GET', undefined, {}, 403);
+    const emptyOnlineLedger = await request('/staff/member-accounts/online-ledger?page=1&pageSize=20');
+    assert.deepEqual(emptyOnlineLedger, { items: [], total: 0, page: 1, pageSize: 20, totalPages: 0 });
+    await request('/staff/member-accounts/online-ledger?type=unknown', 'GET', undefined, admin, 400);
+    await request('/staff/member-accounts/online-ledger?startAt=2026-11-02&endAt=2026-11-01', 'GET', undefined, admin, 400);
+    for (const url of ['/staff/online-members', '/staff/online-members/missing', '/staff/garment-work-queue', '/staff/garments/missing/exception-history', '/staff/member-accounts/online-ledger/report', '/staff/member-accounts/online-ledger/export']) {
+      await request(url, 'GET', undefined, {}, 403);
+      await request(url, 'GET', undefined, auth(customer.token), 403);
+    }
+    await request('/staff/online-members?page=0', 'GET', undefined, admin, 400);
+    await request('/staff/online-members?level=7', 'GET', undefined, admin, 400);
+    await request('/staff/online-members?startAt=2026-02-30', 'GET', undefined, admin, 400);
+    await request('/staff/online-members/missing', 'GET', undefined, admin, 404);
+    await request('/staff/garment-work-queue?pageSize=101', 'GET', undefined, admin, 400);
+    await request('/staff/garment-work-queue?orderStatus=invalid', 'GET', undefined, admin, 400);
+    await request('/staff/member-accounts/online-ledger/report?type=bad', 'GET', undefined, admin, 400);
+    await request('/staff/member-accounts/online-ledger/export?startAt=bad', 'GET', undefined, admin, 400);
+    const csvResponse = await fetch(`${base}/api/staff/member-accounts/online-ledger/export`, { headers: admin });
+    assert.equal(csvResponse.status, 200); assert.ok(csvResponse.headers.get('content-type').includes('text/csv')); assert.ok(csvResponse.headers.get('content-disposition').includes('attachment'));
+    const csvBytes = new Uint8Array(await csvResponse.arrayBuffer()); assert.deepEqual([...csvBytes.slice(0, 3)], [239, 187, 191]); checks++;
+    await request('/staff/customers?q=13', 'GET', undefined, auth(customer.token), 403);
+    const team = await request('/staff/team', 'POST', { userId: clerk.user.id, name: '验证店员' });
+    await request('/staff/team', 'GET', undefined, auth(clerk.token), 403);
+    await request('/staff/customers', 'POST', { name: '测试顾客', phone: '13800000001', consentConfirmed: false }, admin, 400);
+    const profile = await request('/staff/customers', 'POST', { name: '测试顾客', phone: '138-0000-0001', consentConfirmed: true, address: '朝阳区测试路1号', note: '验证档案' });
+    assert.equal(profile.phoneNormalized, '13800000001');
+    assert.equal(profile.address, '朝阳区测试路1号'); assert.equal(profile.note, '验证档案');
+    assert.ok(profile.consentConfirmedAt); assert.equal(profile.consentConfirmedBy, 'key');
+    await request('/staff/customers', 'POST', { name: '重复', phone: '13800000001', consentConfirmed: true }, admin, 409);
+    const search = await request('/staff/customers?q=138-0000'); assert.equal(search.profiles[0].id, profile.id);
+    const secondProfile = await request('/staff/customers', 'POST', { name: '另一个顾客', phone: '13900000001', consentConfirmed: true });
+    await request(`/staff/customers/${secondProfile.id}`, 'PUT', { phone: '13800000001' }, admin, 409);
+    const updatedProfile = await request(`/staff/customers/${profile.id}`, 'PUT', { name: '更新顾客', address: '海淀区更新路2号', note: '档案已维护' }, auth(clerk.token));
+    assert.equal(updatedProfile.address, '海淀区更新路2号'); assert.equal(updatedProfile.note, '档案已维护');
+    const profileAddress = await request(`/staff/customers/${profile.id}/addresses`, 'POST', { contact: '测试顾客', phone: '13800000001', region: '北京朝阳区', detail: '测试路1号', isDefault: false });
+    assert.equal(profileAddress.isDefault, true);
+    const secondAddress = await request(`/staff/customers/${profile.id}/addresses`, 'POST', { contact: '家人', phone: '13800000002', region: '北京海淀区', detail: '测试路2号' });
+    assert.equal(secondAddress.isDefault, false);
+    const addressList = await request(`/staff/customers/${profile.id}/addresses`); assert.equal(addressList.length, 2);
+    await request(`/staff/customers/${secondProfile.id}/addresses/${profileAddress.id}/default`, 'POST', undefined, admin, 404);
+    const promotedAddress = await request(`/staff/customers/${profile.id}/addresses/${secondAddress.id}/default`, 'POST'); assert.equal(promotedAddress.isDefault, true);
+    await request(`/staff/customers/${secondProfile.id}/addresses/${profileAddress.id}`, 'DELETE', undefined, admin, 404);
+    const deletedDefault = await request(`/staff/customers/${profile.id}/addresses/${secondAddress.id}`, 'DELETE'); assert.equal(deletedDefault.deleted, true);
+    assert.equal((await request(`/staff/customers/${profile.id}/addresses`))[0].isDefault, true);
+    await request(`/staff/customers/${profile.id}/addresses`, 'POST', { contact: '无效', phone: '123', region: '北京', detail: '测试地址' }, admin, 400);
+    const products = await request('/products', 'GET', undefined, {}); assert.ok(products.length);
+    const product = products[0];
+    const baseline = draft(profile, product, { remark: '顾客备注', payableFen: 1, paidFen: 99999 });
+    const created = await request('/staff/orders/offline', 'POST', baseline);
+    assert.equal(created.userId, null); assert.equal(created.customerProfileId, profile.id);
+    assert.equal(created.source, 'staff_web'); assert.equal(created.status, 'pending_pay'); assert.equal(created.payStatus, 'unpaid');
+    assert.equal(created.payableFen, product.priceFen * 2); assert.equal(created.deliveryFen, 0); assert.equal(created.paidFen, 0);
+    assert.equal(created.remark, '顾客备注'); assert.equal(created.customer.nickname, '更新顾客');
+    const repeat = await request('/staff/orders/offline', 'POST', baseline); assert.equal(repeat.id, created.id);
+    await request('/staff/orders/offline', 'POST', { ...baseline, remark: '不同参数' }, admin, 409);
+    const sameDraft = draft(profile, product);
+    const concurrentCreates = await Promise.all([request('/staff/orders/offline', 'POST', sameDraft), request('/staff/orders/offline', 'POST', sameDraft)]);
+    assert.equal(concurrentCreates[0].id, concurrentCreates[1].id);
+    const list = await request('/staff/orders'); assert.ok(list.some(o => o.id === created.id && o.customer.phone === '13800000001'));
+    const emptyOfflineLedger = await request(`/staff/member-accounts/by-customer/${profile.id}/ledger?page=1&pageSize=10`);
+    assert.deepEqual(emptyOfflineLedger, { items: [], total: 0, page: 1, pageSize: 10, totalPages: 0, status: 'unavailable' });
+    await request(`/staff/member-accounts/by-customer/${profile.id}/ledger`, 'GET', undefined, {}, 403);
+    for (let index = 0; index < 55; index++) await request('/staff/orders/offline', 'POST', draft(profile, product, { remark: `分页验收-${index}` }));
+    const firstOrderPage = await request('/staff/orders?page=1&pageSize=10');
+    const sixthOrderPage = await request('/staff/orders?page=6&pageSize=10');
+    assert.ok(firstOrderPage.total > 50); assert.equal(firstOrderPage.items.length, 10);
+    assert.equal(firstOrderPage.totalPages, Math.ceil(firstOrderPage.total / 10)); assert.equal(sixthOrderPage.items.length, firstOrderPage.total - 50);
+    assert.equal(new Set([...firstOrderPage.items, ...sixthOrderPage.items].map(order => order.id)).size, firstOrderPage.items.length + sixthOrderPage.items.length);
+    const keywordOrderPage = await request(`/staff/orders?page=1&pageSize=10&keyword=${encodeURIComponent(created.orderNo)}`);
+    assert.equal(keywordOrderPage.total, 1); assert.equal(keywordOrderPage.items[0].id, created.id);
+    await request('/staff/orders?page=0&pageSize=10', 'GET', undefined, admin, 400);
+    const legacyLimitedList = await request('/staff/orders'); assert.equal(legacyLimitedList.length, 50);
+    const home = await request('/staff/orders/offline', 'POST', draft(profile, product, { pickupType: 'home', pickupSlot: '2026-12-01 14:00-16:00', contact: '联系人', phone: '138 0000 0002', region: '北京', detail: '测试地址1号' }), auth(clerk.token));
+    assert.equal(home.source, 'staff_miniapp'); assert.equal(home.createdBy, clerk.user.id); assert.equal(home.deliveryFen, 500); assert.equal(home.address.phone, '13800000002');
+    const zeroFee = await request('/staff/orders/offline', 'POST', draft(profile, product, { pickupType: 'home', deliveryFen: 0, pickupSlot: '2026-12-02 10:00-12:00', contact: '联系人', phone: '13800000002', region: '北京', detail: '地址2号' }));
+    assert.equal(zeroFee.deliveryFen, 0);
+    for (const fields of [{ pickupType: 'home' }, { items: [] }, { items: [{ productId: product.id, qty: 0 }] }, { deliveryFen: -1 }, { deliveryFen: 1000001 }, { pickupType: 'unknown' }, { clientRequestId: '' }, { items: [{ productId: 'missing', qty: 1 }] }]) {
+      await request('/staff/orders/offline', 'POST', draft(profile, product, fields), admin, 400);
+    }
+    const balanceQuote = await request(`/staff/orders/${created.id}/balance`);
+    assert.equal(balanceQuote.status, 'unavailable'); assert.equal(balanceQuote.canPay, false);
+    await request(`/staff/orders/${created.id}/pay-balance`, 'POST', {}, admin, 400); // 内存后端没有可扣账本，不能模拟成功
+    await request(`/staff/orders/${created.id}/offline-payment`, 'POST', { channel: 'cash', amountFen: 1 }, admin, 400);
+    await request(`/staff/orders/${created.id}/offline-payment`, 'POST', { channel: 'stored', amountFen: created.payableFen }, admin, 400);
+    const paymentBody = { channel: 'cash', amountFen: created.payableFen, note: '现金已当面收齐' };
+    const paidResults = await Promise.all([0, 1].map(() => fetch(`${base}/api/staff/orders/${created.id}/offline-payment`, { method: 'POST', headers: { ...admin, 'Content-Type': 'application/json' }, body: JSON.stringify(paymentBody) })));
+    assert.equal(paidResults.filter(r => r.ok).length, 1); assert.equal(paidResults.filter(r => r.status === 400).length, 1); checks += 2;
+    const paid = await request(`/staff/orders/${created.id}`); assert.equal(paid.status, 'pending_pickup'); assert.equal(paid.payment.channel, 'cash'); assert.equal(paid.payment.note, paymentBody.note); assert.equal(paid.payment.staffId, 'key');
+    await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'cancelled' }, admin, 400);
+    await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'received' });
+    const intake = { items: [{ requestKey: 'verify-garment-001', category: '外套', desc: '线下订单衣物' }], expectedGarmentCount: 1 };
+    const createdGarments = await request(`/staff/orders/${created.id}/garments`, 'POST', intake);
+    const garments = await request(`/staff/orders/${created.id}/garments`); assert.equal(garments.length, 1);
+    assert.equal(garments[0].id, createdGarments[0].id); assert.equal(garments[0].version, 1);
+    assert.deepEqual(garments[0].nextStatuses.map(s => s.status), ['washing', 'exception']);
+    const retryGarments = await request(`/staff/orders/${created.id}/garments`, 'POST', intake);
+    assert.equal(retryGarments[0].id, garments[0].id); assert.equal((await request(`/staff/orders/${created.id}/garments`)).length, 1);
+    await request(`/staff/orders/${created.id}/garments`, 'POST', { items: [{ requestKey: 'verify-garment-001', category: '上衣', desc: '不同内容' }] }, admin, 409);
+    await request(`/staff/orders/${created.id}/garments`, 'POST', { items: [{ requestKey: 'duplicate-key', category: '外套' }, { requestKey: 'duplicate-key', category: '上衣' }] }, admin, 400);
+    await request(`/staff/orders/${created.id}/garments`, 'POST', { items: [{ category: '外套' }] }, admin, 400);
+    const workspace = await request(`/staff/orders/${created.id}/garment-workspace`);
+    assert.equal(workspace.actualCount, 1); assert.equal(workspace.expectedCount, 1); assert.equal(workspace.revision, 1); assert.equal(workspace.review.garmentReviewStatus, 'pending');
+    await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'washing' }, admin, 400);
+    await request(`/staff/garments/${garments[0].id}/status`, 'POST', { status: 'washing', expectedVersion: 1 }, admin, 400);
+    await request(`/staff/orders/${created.id}/garments/review`, 'POST', { status: 'reviewed', revision: 99 }, admin, 409);
+    const reviewed = await request(`/staff/orders/${created.id}/garments/review`, 'POST', { status: 'reviewed', revision: 1 });
+    assert.equal(reviewed.garmentReviewStatus, 'reviewed'); assert.equal(reviewed.reviewedRevision, 1);
+    const reviewQueue = await request('/staff/garment-work-queue?type=review');
+    assert.ok(!reviewQueue.items.some(task => task.order?.id === created.id), 'reviewed current version must leave pending-review queue');
+    const countQueue = await request('/staff/garment-work-queue?type=count_mismatch');
+    assert.ok(!countQueue.items.some(task => task.order?.id === created.id), 'matching expected garment count must not create mismatch');
+    await request(`/staff/garments/${garments[0].id}/status`, 'POST', { status: 'exception', expectedVersion: 1 }, admin, 400);
+    await request(`/staff/garments/${garments[0].id}/status`, 'POST', { status: 'exception', expectedVersion: 99, note: '版本冲突' }, admin, 409);
+    const exception = await request(`/staff/garments/${garments[0].id}/status`, 'POST', { status: 'exception', expectedVersion: 1, note: '袖口污渍需复检' });
+    assert.equal(exception.version, 2); assert.equal(exception.statusNote, '袖口污渍需复检'); assert.equal(exception.statusLogs.length, 1);
+    const queue = await request('/staff/garment-work-queue?type=exception'); assert.equal(queue.total, 1); assert.equal(queue.items[0].stage, 'awaiting_review');
+    await request(`/staff/garments/${garments[0].id}/exception-resolution`, 'POST', { owner: '店员A', stage: 'awaiting_customer', result: '已联系顾客', expectedVersion: 1 }, admin, 409);
+    const exceptionResolvedStep = await request(`/staff/garments/${garments[0].id}/exception-resolution`, 'POST', { owner: '店员A', stage: 'awaiting_customer', result: '已联系顾客', expectedVersion: 2 });
+    assert.equal(exceptionResolvedStep.exceptionStage, 'awaiting_customer'); assert.equal(exceptionResolvedStep.version, 3);
+    const history = await request(`/staff/garments/${garments[0].id}/exception-history`);
+    assert.equal(history.length, 1); assert.equal(history[0].actor, 'key'); assert.equal(history[0].owner, '店员A'); assert.equal(history[0].result, '已联系顾客'); assert.equal(history[0].version, 3);
+    const customerQueue = await request('/staff/garment-work-queue?type=exception&exceptionStage=awaiting_customer'); assert.equal(customerQueue.total, 1);
+    await request(`/staff/garments/${garments[0].id}/exception-resolution`, 'POST', { owner: '店员A', stage: 'resolved', result: '確認解决', expectedVersion: 2 }, admin, 409);
+    const washing = await request(`/staff/garments/${garments[0].id}/status`, 'POST', { status: 'washing', expectedVersion: 3 });
+    assert.equal(washing.statusLogs.length, 2); assert.equal(washing.statusLogs[1].staffId, 'key');
+    const edited = await request(`/staff/garments/${garments[0].id}/photos`, 'POST', { photoUrls: [], desc: '修改后必须重新复核', expectedVersion: 4 });
+    assert.equal(edited.version, 5);
+    const invalidated = await request(`/staff/orders/${created.id}/garment-workspace`);
+    assert.equal(invalidated.revision, 2); assert.equal(invalidated.review.garmentReviewStatus, 'pending');
+    await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'washing' }, admin, 400);
+    await request(`/staff/orders/${created.id}/garments/review`, 'POST', { status: 'reviewed', revision: 2 });
+    await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'washing' });
+    for (const status of ['qc', 'pending_delivery', 'delivering']) await request(`/staff/orders/${created.id}/status`, 'POST', { status });
+    await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'completed' }, admin, 400);
+    await request(`/staff/orders/${created.id}/note`, 'POST', { note: '交接备注' });
+    assert.equal((await request(`/staff/orders/${created.id}`)).staffNote, '交接备注');
+    const mine = await request('/orders/mine', 'GET', undefined, auth(customer.token)); assert.ok(!mine.some(o => o.id === created.id));
+    for (const [suffix, method] of [['', 'GET'], ['/garments', 'GET'], ['/cancel', 'POST'], ['/mock-pay', 'POST'], ['/pay-stored', 'POST']]) await request(`/orders/${created.id}${suffix}`, method, method === 'POST' ? {} : undefined, auth(customer.token), 403);
+    await request(`/staff/orders/${created.id}/refund`, 'POST', {}, admin, 400);
+    await request(`/staff/orders/${created.id}/refund`, 'POST', { offlineRefundConfirmed: true, reason: ' ' }, admin, 400);
+    const refunded = await request(`/staff/orders/${created.id}/refund`, 'POST', { offlineRefundConfirmed: true, reason: '已实际退还现金' }, auth(clerk.token));
+    assert.equal(refunded.payStatus, 'refunded'); assert.equal(refunded.payment.refundedBy, clerk.user.id); assert.equal(refunded.payment.refundNote, '已实际退还现金');
+    const refundRetry = await request(`/staff/orders/${created.id}/refund`, 'POST', { offlineRefundConfirmed: true, reason: '已退款重试' });
+    assert.equal(refundRetry.payment.refundNote, '已实际退还现金'); assert.equal(refundRetry.payment.refundedBy, clerk.user.id);
+    await request(`/staff/orders/${zeroFee.id}/status`, 'POST', { status: 'cancelled' });
+    await request(`/staff/orders/${zeroFee.id}/offline-payment`, 'POST', { channel: 'cash', amountFen: zeroFee.payableFen }, admin, 400);
+    const closed = await request('/staff/orders?includeClosed=true'); assert.ok(closed.every(o => ['completed', 'cancelled'].includes(o.status)));
+    let crossOrder;
+    for (const channel of ['wechat_offline', 'alipay_offline', 'other_offline']) {
+      const order = await request('/staff/orders/offline', 'POST', draft(profile, product));
+      if (!crossOrder) crossOrder = order;
+      const result = await request(`/staff/orders/${order.id}/offline-payment`, 'POST', { channel, amountFen: order.payableFen }, auth(clerk.token));
+      assert.equal(result.payChannel, channel); assert.equal(result.payment.staffId, clerk.user.id);
+    }
+    await request(`/staff/orders/${crossOrder.id}/status`, 'POST', { status: 'received' });
+    await request(`/staff/orders/${crossOrder.id}/garments`, 'POST', intake, admin, 409);
+    const online = await request('/orders', 'POST', { items: [{ productId: product.id, qty: 1 }], pickupType: 'store', remark: '线上兼容' }, auth(customer.token));
+    await request(`/staff/orders/${online.id}/offline-payment`, 'POST', { channel: 'cash', amountFen: online.payableFen }, admin, 400);
+    const onlinePaid = await request(`/orders/${online.id}/mock-pay`, 'POST', {}, auth(customer.token)); assert.equal(onlinePaid.payStatus, 'paid');
+    await request(`/staff/orders/${online.id}/status`, 'POST', { status: 'received' });
+    await request(`/staff/orders/${online.id}/garments`, 'POST', { items: [{ requestKey: 'verify-online-garment-001', category: '上衣', desc: '顾客可见档案' }] });
+    const customerGarments = await request(`/orders/${online.id}/garments`, 'GET', undefined, auth(customer.token));
+    assert.equal(customerGarments.length, 1); assert.equal(customerGarments[0].requestHash, undefined);
+    assert.equal(customerGarments[0].createdBy, undefined); assert.equal(customerGarments[0].statusLogs, undefined);
+    await request(`/staff/orders/${online.id}/refund`, 'POST', {});
+    const dashboard = await request('/staff/stats/dashboard');
+    const orders = app.get(OrdersService).listForStatistics();
+    assert.equal(dashboard.today.totalRevenueFen, orders.filter(o => o.payStatus === 'paid').reduce((s, o) => s + o.paidFen, 0));
+    assert.ok(dashboard.topProducts.length);
+    assert.equal(dashboard.sourceBreakdown.offline.orders, 3);
+    assert.equal(dashboard.sourceBreakdown.offline.revenueFen, dashboard.today.totalRevenueFen);
+    assert.equal(dashboard.sourceBreakdown.online.orders, 0);
+    const { StatsService } = require(path.join(root, 'src/stats/stats.service'));
+    const stats = app.get(StatsService);
+    assert.equal(stats.dateKey('2026-11-23T16:00:00.000Z'), '2026-11-24');
+    assert.equal(stats.dateKey('2026-11-23T15:59:59.999Z'), '2026-11-23');
+    await request(`/staff/customers/${profile.id}`, 'PUT', { status: 'disabled' });
+    await request('/staff/orders/offline', 'POST', draft(profile, product), admin, 404);
+    await request('/staff/orders/offline', 'POST', baseline); // 相同请求重试不因后来停用档案而重建。
+    await request(`/staff/team/${team.id}/status`, 'POST', { status: 'disabled' });
+    await request('/staff/orders', 'GET', undefined, auth(clerk.token), 403);
+    await request('/staff/orders/offline', 'POST', draft(profile, product), auth(clerk.token), 403);
+    // 专项回归已退款的数据库分支：只用适配器桩，不创建数据库连接。
+    const refundPayment = { channel: 'cash', amountFen: 4200, status: 'refunded', paidAt: new Date('2026-11-24T07:00:00Z'), staffId: 'original-cashier', refundedAt: new Date('2026-11-24T07:30:00Z'), refundedBy: 'original-refunder', refundNote: '原始退款原因' };
+    let paymentQuery;
+    const databaseBranch = new OrdersService({
+      enabled: true,
+      washOrder: { findUnique: async () => ({ id: 'stub-order', customerProfileId: 'stub-profile', source: 'staff_web', status: 'cancelled', payStatus: 'refunded', paidFen: 4200, items: [] }) },
+      paymentRecord: { findFirst: async args => { paymentQuery = args; return refundPayment; } },
+      $transaction: async () => { throw new Error('已退款重试不应修改数据库'); },
+    }, {}, {}, {}, {}, {}, {}, {});
+    const databaseRetry = await databaseBranch.refund('stub-order', { offlineRefundConfirmed: true, reason: '不得覆盖旧原因' }, 'new-actor');
+    assert.deepEqual(paymentQuery.where.status.in, ['paid', 'refunded']);
+    assert.equal(databaseRetry.payment.refundNote, '原始退款原因');
+    assert.equal(databaseRetry.payment.refundedBy, 'original-refunder');
+    assert.equal(databaseRetry.payment.staffId, 'original-cashier');
+    assert.equal(databaseRetry.payment.paidAt, '2026-11-24T07:00:00.000Z');
+    console.log('PASS: refunded retry preserves payment audit via database adapter stub; no database connection.');
+
+    // 档案余额成功路径使用 Prisma adapter stub 验证事务编排，不连接真实数据库。
+    const balanceOrder = { id: 'balance-order', orderNo: 'JF-BALANCE', userId: null, customerProfileId: 'balance-profile', source: 'staff_web', status: 'pending_pay', payStatus: 'unpaid', payableFen: 2500, paidFen: 0, items: [], statusLogs: [] };
+    const calls = { occupy: null, debit: null, update: null, payment: null, log: null, transactions: 0 };
+    const tx = {
+      washOrder: {
+        updateMany: async args => { calls.occupy = args; return { count: 1 }; },
+        update: async args => { calls.update = args; Object.assign(balanceOrder, args.data); return balanceOrder; },
+        findUnique: async () => balanceOrder,
+      },
+      paymentRecord: { create: async args => { calls.payment = args; return { ...args.data, id: 'balance-payment' }; } },
+      orderStatusLog: { create: async args => { calls.log = args; return args.data; } },
+    };
+    const balanceBranch = new OrdersService({
+      enabled: true,
+      washOrder: { findUnique: async () => ({ ...balanceOrder, status: 'pending_pay', payStatus: 'unpaid' }) },
+      paymentRecord: { findFirst: async () => ({ channel: 'stored', amountFen: 2500, status: 'paid', paidAt: new Date('2026-11-25T08:00:00Z'), staffId: 'cashier-1', note: '门店余额支付' }) },
+      $transaction: async callback => { calls.transactions++; return callback(tx); },
+    }, {}, {}, {}, {}, { deductProfileCards: async (...args) => { calls.debit = args; return []; } }, {}, {}, {});
+    const balancePaid = await balanceBranch.payStaffOrderWithBalance('balance-order', 'cashier-1');
+    assert.equal(calls.transactions, 1);
+    assert.equal(calls.occupy.where.customerProfileId, 'balance-profile');
+    assert.equal(calls.occupy.where.userId, null);
+    assert.equal(calls.occupy.where.payStatus, 'unpaid');
+    assert.equal(calls.debit[0], 'balance-profile'); assert.equal(calls.debit[1], 2500);
+    assert.equal(calls.debit[3], 'spend:order:balance-order'); assert.equal(calls.debit[6], 'cashier-1');
+    assert.equal(calls.update.data.payStatus, 'paid'); assert.equal(calls.update.data.paidFen, 2500);
+    assert.equal(calls.payment.data.channel, 'stored'); assert.equal(calls.payment.data.amountFen, 2500);
+    assert.equal(calls.log.data.status, 'pending_pickup'); assert.equal(balancePaid.payStatus, 'paid');
+
+    let rejectedTransaction = false;
+    const insufficientBranch = new OrdersService({
+      enabled: true,
+      washOrder: { findUnique: async () => ({ ...balanceOrder, status: 'pending_pay', payStatus: 'unpaid' }) },
+      $transaction: async callback => { try { return await callback({ ...tx, washOrder: { ...tx.washOrder, update: async () => { throw new Error('不应更新订单'); } }, paymentRecord: { create: async () => { throw new Error('不应写支付流水'); } } }); } catch (e) { rejectedTransaction = true; throw e; } },
+    }, {}, {}, {}, {}, { deductProfileCards: async () => { throw new Error('余额不足'); } }, {}, {}, {});
+    await assert.rejects(() => insufficientBranch.payStaffOrderWithBalance('balance-order', 'cashier-1'), /余额不足/);
+    assert.equal(rejectedTransaction, true);
+    console.log('PASS: offline-profile balance payment transaction orchestration and insufficient-balance abort via adapter stub; no database connection.');
+
+    // 线上余额账本：只通过 User 映射筛选，关联订单和操作人；不读取同手机号线下档案。
+    let ledgerFindArgs;
+    let ledgerCountArgs;
+    const ledgerRow = {
+      id: 'online-ledger-1', accountId: 'online-account', deltaFen: -1000, balanceAfterFen: 9000,
+      type: 'spend', status: 'posted', sourceType: 'order_spend', sourceId: 'online-order',
+      channel: null, operatorId: 'staff-user', note: '线上余额消费', originalLedgerId: null,
+      createdAt: new Date('2026-11-26T08:00:00.000Z'),
+      account: { links: [
+        { user: { id: 'online-user', nickname: '线上验收会员', phone: '13800000001' } },
+        { user: null },
+      ] },
+    };
+    const ledgerBranch = new MemberAccountService({
+      enabled: true,
+      memberBalanceLedger: {
+        count: async args => { ledgerCountArgs = args; return 21; },
+        findMany: async args => { ledgerFindArgs = args; return [ledgerRow]; },
+      },
+      washOrder: { findMany: async () => [{ id: 'online-order', orderNo: 'JF20261126001' }] },
+      staffMember: { findMany: async () => [{ userId: 'staff-user', name: '验收店员' }] },
+    });
+    const onlineLedger = await ledgerBranch.listOnlineLedger({ member: '13800000001', startAt: '2026-11-01T00:00:00.000Z', endAt: '2026-11-30T23:59:59.000Z', type: 'spend', page: '2', pageSize: '10' });
+    assert.equal(ledgerCountArgs.where.account.links.some.identityType, 'user');
+    assert.equal(ledgerCountArgs.where.account.links.some.status, 'active');
+    assert.equal(ledgerCountArgs.where.account.links.some.user.OR[0].id, '13800000001');
+    assert.equal(ledgerCountArgs.where.type, 'spend');
+    assert.ok(ledgerCountArgs.where.createdAt.gte instanceof Date);
+    assert.equal(ledgerFindArgs.skip, 10); assert.equal(ledgerFindArgs.take, 10);
+    assert.equal(onlineLedger.totalPages, 3); assert.equal(onlineLedger.items.length, 1);
+    assert.equal(onlineLedger.items[0].userId, 'online-user');
+    assert.equal(onlineLedger.items[0].balanceBeforeFen, 10000);
+    assert.equal(onlineLedger.items[0].balanceAfterFen, 9000);
+    assert.equal(onlineLedger.items[0].orderNo, 'JF20261126001');
+    assert.equal(onlineLedger.items[0].operatorName, '验收店员');
+    assert.equal(onlineLedger.items[0].openid, undefined);
+    await assert.rejects(() => ledgerBranch.listOnlineLedger({ startAt: '2026-11-02', endAt: '2026-11-01' }), /开始时间不能晚于结束时间/);
+    console.log('PASS: online ledger filters only User-linked accounts, computes prior balance and resolves order/operator via adapter stub; no offline-profile or database access.');
+
+    let offlineLinkArgs;
+    let offlineLedgerFindArgs;
+    const offlineLedgerBranch = new MemberAccountService({
+      enabled: true,
+      customerProfile: { findUnique: async () => ({ id: 'offline-profile' }) },
+      memberAccountLink: { findFirst: async args => { offlineLinkArgs = args; return { accountId: 'offline-account' }; } },
+      memberBalanceLedger: {
+        count: async () => 21,
+        findMany: async args => { offlineLedgerFindArgs = args; return [{ ...ledgerRow, id: 'offline-ledger-1', accountId: 'offline-account', account: undefined }]; },
+      },
+      washOrder: { findMany: async () => [{ id: 'online-order', orderNo: 'JF-OFFLINE-001' }] },
+      staffMember: { findMany: async () => [{ userId: 'staff-user', name: '线下验收店员' }] },
+    });
+    const offlineLedger = await offlineLedgerBranch.listOfflineLedger('offline-profile', { page: '2', pageSize: '10' });
+    assert.equal(offlineLinkArgs.where.customerProfileId, 'offline-profile');
+    assert.equal(offlineLinkArgs.where.identityType, 'customer_profile'); assert.equal(offlineLinkArgs.where.status, 'active');
+    assert.equal(offlineLinkArgs.where.userId, undefined); assert.equal(offlineLinkArgs.where.user, undefined);
+    assert.equal(offlineLedgerFindArgs.skip, 10); assert.equal(offlineLedgerFindArgs.take, 10);
+    assert.equal(offlineLedger.totalPages, 3); assert.equal(offlineLedger.items[0].profileId, 'offline-profile');
+    assert.equal(offlineLedger.items[0].balanceBeforeFen, 10000); assert.equal(offlineLedger.items[0].orderNo, 'JF-OFFLINE-001');
+    assert.equal(offlineLedger.items[0].operatorName, '线下验收店员'); assert.equal(offlineLedger.items[0].userId, undefined);
+    await assert.rejects(() => offlineLedgerBranch.listOfflineLedger('offline-profile', { pageSize: '11' }), /分页参数无效/);
+    console.log('PASS: offline ledger filters only the CustomerProfile active link, paginates and resolves order/operator without User or phone lookup via adapter stub.');
+
+    console.log(`PASS: ${checks} local HTTP checks; profiles, orders, deduplication, payment, refund, permissions, garments and statistics.`);
+    console.log('Scope: isolated memory backend only; no MySQL migration, real payment, or production data accessed.');
+    if (process.argv.includes('--serve')) {
+      await request(`/staff/customers/${profile.id}`, 'PUT', { status: 'active' });
+      keepAlive = true;
+      console.log(`Browser verification server: ${base}/staff.html`);
+    }
+  } finally { if (!keepAlive) await app.close(); }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

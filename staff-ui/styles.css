@@ -1,0 +1,148 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--ui-bg);
+  --color-foreground: var(--ui-text);
+  --color-card: var(--ui-surface);
+  --color-card-foreground: var(--ui-text);
+  --color-popover: var(--ui-surface);
+  --color-popover-foreground: var(--ui-text);
+  --color-primary: var(--ui-brand);
+  --color-primary-foreground: #f7f8fa;
+  --color-secondary: #edf1f5;
+  --color-secondary-foreground: var(--ui-text);
+  --color-muted: #f1f3f6;
+  --color-muted-foreground: var(--ui-muted);
+  --color-accent: var(--ui-accent-soft);
+  --color-accent-foreground: #604c32;
+  --color-destructive: var(--ui-danger);
+  --color-destructive-foreground: #fffaf8;
+  --color-border: var(--ui-line);
+  --color-input: var(--ui-control);
+  --color-ring: var(--ui-focus);
+  --color-success: var(--ui-success);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: var(--ui-radius);
+  --radius-xl: 16px;
+}
+
+.jf-nav { display: contents; }
+.jf-nav-button[data-slot="button"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  height: auto;
+  padding: 12px 14px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #5f6e80;
+  font-family: "DengXian", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.jf-nav-button svg { width: 19px; height: 19px; flex: none; }
+.jf-nav-button:hover { background: #f0f3f6; color: #16283f; }
+.jf-nav-button[aria-current="page"] { border-color: #dae3ed; background: #eaf0f6; box-shadow: inset 3px 0 #9b7745; color: #16283f; font-weight: 700; }
+.jf-nav-button:active { filter: brightness(.96); }
+.jf-nav-button:focus-visible { outline: 3px solid #416b94; outline-offset: 2px; }
+.jf-order-toolbar .jf-control {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #bec9d6;
+  border-radius: 7px;
+  background-color: #fff;
+  color: #263548;
+  font: 13px/1.4 "DengXian", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+}
+.jf-order-toolbar .jf-control:hover:not(:disabled) { border-color: #8b9db1; }
+.jf-order-toolbar .jf-control:focus-visible { outline: 3px solid #416b94; outline-offset: 2px; border-color: #416b94; }
+.jf-filter-submit[data-slot="button"] {
+  min-height: 44px;
+  margin: 0;
+  border: 1px solid #16283f;
+  border-radius: 7px;
+  background: #16283f;
+  color: #f7f8fa;
+  font: 600 13px/1.4 "DengXian", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+}
+.jf-filter-submit:hover { background: #29425d; }
+.jf-filter-submit:focus-visible { outline: 3px solid #416b94; outline-offset: 2px; }
+.jf-member-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 6px;
+  border: 1px solid #e2e9ef;
+  border-radius: 12px;
+  background: #eaf0f4;
+}
+.jf-member-tab[data-slot="button"] {
+  min-width: 0;
+  min-height: 72px;
+  padding: 13px 16px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #63788a;
+  text-align: left;
+  white-space: normal;
+}
+.jf-member-tab b, .jf-member-tab small { display: block; }
+.jf-member-tab b { font-size: 15px; line-height: 1.5; }
+.jf-member-tab small { margin-top: 3px; font-size: 12px; font-weight: 400; line-height: 1.5; }
+.jf-member-tab[aria-selected="true"] { border-color: #d4dfe6; background: #fff; color: #214a68; box-shadow: 0 2px 5px rgb(30 60 80 / 6%); }
+.jf-member-tab:hover:not([aria-selected="true"]) { background: rgb(255 255 255 / 50%); color: #214a68; }
+.jf-member-tab:focus-visible { outline: 3px solid #416b94; outline-offset: 2px; }
+.jf-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.jf-stat-card {
+  min-width: 0;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  background: var(--ui-surface);
+  text-align: left;
+}
+.jf-stat-label { margin: 0 0 10px; color: #536477; font-size: 13px; font-weight: 600; line-height: 1.5; }
+.jf-stat-value { margin: 0; color: #16283f; font-size: 30px; font-variant-numeric: tabular-nums; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.jf-stat-sub { display: block; margin-top: 5px; color: #536477; font-size: 12px; line-height: 1.5; }
+@media (max-width: 900px) {
+  .jf-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+  .jf-member-tabs { grid-template-columns: 1fr; gap: 4px; }
+  .jf-stats-grid { gap: 10px; }
+  .jf-stat-card { padding: 14px 15px 13px; }
+  .jf-stat-value { font-size: 26px; }
+  .jf-member-tab[data-slot="button"] { min-height: 56px; padding: 10px 12px; }
+  .jf-nav { display: flex; padding: 0 14px 12px; gap: 4px; overflow: auto; overscroll-behavior-inline: contain; }
+  .jf-nav-button[data-slot="button"] { width: auto; flex: none; min-height: 44px; padding: 10px 13px; gap: 7px; font-size: 13px; }
+  .jf-nav-button svg { width: 17px; height: 17px; }
+  .jf-nav-button[aria-current="page"] { box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jf-nav-button[data-slot="button"] { transition: none; }
+}
+/* 订单队列分页（React）：页码按钮归位为内容宽度，覆盖基础 button 的 width:100% / height:44px / margin-top:16px。 */
+.order-pagination .order-page-button {
+  width: auto;
+  height: 36px;
+  margin-top: 0;
+}
+@media (max-width: 768px) {
+  .order-pagination .order-page-button { height: 40px; min-width: 40px; }
+}

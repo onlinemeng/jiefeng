@@ -1,0 +1,18 @@
+import { defineConfig } from 'vite'
+import tailwindcss from '@tailwindcss/vite'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+const local = (path) => fileURLToPath(new URL(path, import.meta.url))
+
+export default defineConfig({
+  resolve: { alias: { '@': path.resolve(local('..')) } },
+  plugins: [tailwindcss()],
+  publicDir: false,
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  build: {
+    outDir: local('../public/staff-components'),
+    emptyOutDir: true,
+    lib: { entry: { navigation: local('./navigation.jsx'), 'order-filter': local('./order-filter.jsx'), tabs: local('./tabs.jsx'), 'stats-kpi': local('./stats-kpi.jsx'), 'order-queue': local('./order-queue.jsx'), 'stats-report': local('./stats-report.jsx'), 'garment-queue': local('./garment-queue.jsx') }, formats: ['es'], fileName: (format, entryName) => `${entryName}.js`, cssFileName: 'components' },
+  },
+})

@@ -1,0 +1,595 @@
+// 洁丰洗衣 · 数据模型（P0 核心域）
+// 对应 PRD：普通洗护 / 自营团购券 / 外部券登记 / 逐件建档 / 装修发布
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- 用户 ----------
+model User {
+  id        String   @id @default(cuid())
+  openid    String   @unique
+  nickname  String?
+  avatarUrl String?
+  phone     String? // 用户主动授权后由服务端换取保存
+  memberLevel Int    @default(0) // 0 非会员；P1 会员体系
+  freePickupUntil DateTime? // 免费取送权益截止
+  points    Int      @default(0) // 积分
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  addresses    Address[]
+  orders       WashOrder[]
+  couponAssets CouponAsset[]
+  discountCoupons DiscountCoupon[]
+  staffMember  StaffMember?
+  storedCards  StoredCard[]
+  storedRecharges StoredRecharge[]
+  memberAccountLinks MemberAccountLink[]
+  pointsRecords PointsRecord[]
+  customerTags CustomerTagAssignment[]
+  referralCode ReferralCode?
+  referrals    ReferralRecord[]
+  welcomeCouponAt DateTime? // 新人优惠券已发放标记（防重复发放）
+}
+
+// 线下顾客/会员档案：不伪造微信身份，不自动绑定 User。
+model CustomerProfile {
+  id        String   @id @default(cuid())
+  memberNo  String   @unique
+  name      String
+  phone     String
+  phoneNormalized String @unique
+  address   String?  @db.VarChar(200)
+  note      String?  @db.VarChar(200)
+  status    String   @default("active") // active/disabled/merged
+  source    String   @default("staff") // staff_web/staff_miniapp/import
+  createdBy String?
+  updatedBy String?
+  consentConfirmedAt DateTime?
+  consentConfirmedBy String?
+  mergedIntoId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([name])
+  @@index([status, createdAt])
+  orders    WashOrder[]
+  addresses CustomerProfileAddress[]
+  memberAccountLinks MemberAccountLink[]
+  tags              CustomerTagAssignment[]
+}
+
+// 客群标签分组：与会员等级、身份来源及余额账户相互独立。
+// Offline profile address book. It is independent from online User addresses and order snapshots.
+model CustomerProfileAddress {
+  id                String          @id @default(cuid())
+  customerProfileId String
+  customerProfile   CustomerProfile @relation(fields: [customerProfileId], references: [id], onDelete: Restrict)
+  contact           String          @db.VarChar(100)
+  phone             String          @db.VarChar(20)
+  region            String          @db.VarChar(100)
+  detail            String          @db.VarChar(200)
+  isDefault         Boolean         @default(false)
+  createdBy         String?
+  updatedBy         String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@index([customerProfileId, isDefault, createdAt])
+}
+
+model CustomerTagGroup {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  sortOrder Int      @default(0)
+  status    String   @default("active") // active/disabled
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  tags      CustomerTag[]
+}
+
+model CustomerTag {
+  id        String   @id @default(cuid())
+  groupId   String
+  group     CustomerTagGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  name      String
+  color     String   @default("#537A68")
+  sortOrder Int      @default(0)
+  status    String   @default("active") // active/disabled
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  assignments CustomerTagAssignment[]
+  @@unique([groupId, name])
+  @@index([groupId, status, sortOrder])
+}
+
+model CustomerTagAssignment {
+  id                String   @id @default(cuid())
+  tagId             String
+  tag               CustomerTag @relation(fields: [tagId], references: [id], onDelete: Restrict)
+  customerProfileId String?
+  customerProfile   CustomerProfile? @relation(fields: [customerProfileId], references: [id], onDelete: Restrict)
+  userId            String?
+  user              User? @relation(fields: [userId], references: [id], onDelete: Restrict)
+  assignedBy        String?
+  createdAt         DateTime @default(now())
+  @@unique([tagId, customerProfileId])
+  @@unique([tagId, userId])
+  @@index([customerProfileId, tagId])
+  @@index([userId, tagId])
+}
+
+// 统一余额账户：User 与线下档案通过 MemberAccountLink 映射，不自动按手机号绑定。
+model MemberAccount {
+  id                    String   @id @default(cuid())
+  status                String   @default("active") // active/frozen/closed
+  currency              String   @default("CNY")
+  currentBalanceFen     Int      @default(0)
+  version               Int      @default(0)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  links                 MemberAccountLink[]
+  ledger                MemberBalanceLedger[]
+  storedCards           StoredCard[]
+  storedRecharges       StoredRecharge[]
+
+  @@index([status, updatedAt])
+}
+
+// 身份映射：每个 User / CustomerProfile 至多绑定一个统一余额账户。
+model MemberAccountLink {
+  id                 String          @id @default(cuid())
+  accountId          String
+  account            MemberAccount   @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  identityType       String          // user/customer_profile
+  userId             String?         @unique
+  user               User?           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  customerProfileId  String?         @unique
+  customerProfile    CustomerProfile? @relation(fields: [customerProfileId], references: [id], onDelete: Restrict)
+  status             String          @default("active") // active/revoked
+  verifiedAt         DateTime?
+  verificationMethod String?
+  boundBy            String?
+  boundAt            DateTime        @default(now())
+  revokedAt          DateTime?
+  revokedBy          String?
+  auditReason        String?          @db.VarChar(200)
+  createdAt          DateTime        @default(now())
+
+  @@index([accountId, status])
+  @@index([identityType, status, createdAt])
+}
+
+// 不可变余额账本；余额快照只在同一事务中与流水同步更新。
+model MemberBalanceLedger {
+  id               String        @id @default(cuid())
+  accountId        String
+  account          MemberAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  originalLedgerId String?
+  originalLedger   MemberBalanceLedger? @relation("LedgerRefund", fields: [originalLedgerId], references: [id], onDelete: Restrict)
+  refunds          MemberBalanceLedger[] @relation("LedgerRefund")
+  allocations      MemberBalanceAllocation[]
+  deltaFen         Int
+  balanceAfterFen  Int
+  type             String // opening/recharge/bonus/spend/refund/grant/adjust/reversal
+  status           String        @default("posted") // posted/reversed
+  idempotencyKey   String        @unique
+  sourceType       String?
+  sourceId         String?
+  channel          String?
+  operatorId       String?
+  note             String?       @db.VarChar(200)
+  createdAt        DateTime      @default(now())
+
+  @@index([accountId, createdAt])
+  @@index([sourceType, sourceId])
+}
+
+// FIFO 余额消费在账户流水与原储值批次间的分摊，供退款及审计使用。
+model MemberBalanceAllocation {
+  id          String @id @default(cuid())
+  ledgerId    String
+  ledger      MemberBalanceLedger @relation(fields: [ledgerId], references: [id], onDelete: Restrict)
+  storedCardId String
+  storedCard   StoredCard @relation(fields: [storedCardId], references: [id], onDelete: Restrict)
+  amountFen   Int
+  createdAt   DateTime @default(now())
+
+  @@index([ledgerId])
+  @@index([storedCardId])
+}
+
+// 身份绑定及人工复核审计。
+model MemberAccountAudit {
+  id          String   @id @default(cuid())
+  accountId   String
+  action      String // link/revoke/freeze/unfreeze/adjustment/reconcile
+  identityType String?
+  identityId  String?
+  operatorId  String?
+  reason      String?  @db.VarChar(200)
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  @@index([accountId, createdAt])
+}
+
+// 余额对账批次。
+model MemberReconciliationRun {
+  id           String   @id @default(cuid())
+  status       String   @default("running") // running/completed/has_differences/failed
+  accountCount Int      @default(0)
+  differenceCount Int   @default(0)
+  differenceFen Int     @default(0)
+  startedAt    DateTime @default(now())
+  completedAt  DateTime?
+  operatorId   String?
+  detail       Json?
+
+  @@index([status, startedAt])
+}
+
+// 储值卡（预付费）
+model StoredCard {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  accountId String?
+  account   MemberAccount? @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  allocations MemberBalanceAllocation[]
+  amountFen Int
+  balanceFen Int
+  note      String?
+  status    String   @default("active") // active/frozen/closed
+  createdAt DateTime @default(now())
+}
+
+// 储值单（充值流水）：pending=待支付，paid=已入账，failed=已关闭（支付失败/取消）
+model StoredRecharge {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id])
+  accountId    String?
+  account      MemberAccount? @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  idempotencyKey String? @unique
+  amountFen    Int // 实付金额（分）
+  bonusFen     Int      @default(0) // 赠送金额（分，按服务端储值规则核算）
+  creditFen    Int // 入账金额（分）= amountFen + bonusFen
+  status       String   @default("pending") // pending/paid/failed
+  channel      String   @default("mock") // wxpay/mock
+  outTradeNo   String   @unique // 商户单号，支付回调/对账依据
+  storedCardId String? // 入账生成的储值卡（paid 后回填）
+  remark       String?
+  paidAt       DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+// 积分明细（每次积分变动留痕：获得为正，使用为负）
+model PointsRecord {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id])
+  delta        Int // 变动值：正=获得，负=使用
+  balanceAfter Int // 变动后余额
+  scene        String   @default("adjust") // order 消费累计 / grant 门店发放 / redeem 兑换使用 / adjust 人工调整
+  orderId      String? // 关联订单（scene=order 时记录）
+  orderNo      String? // 关联订单号快照（展示用）
+  remark       String?
+  createdAt    DateTime @default(now())
+
+  // 消费积分仅允许每个订单一条，数据库兜底防并发重复送分；非订单明细不受影响。
+  @@unique([orderId, scene])
+}
+
+// 门店配置（键值）：pointsRule=积分规则等
+model StoreConfig {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+// 推荐码
+model ReferralCode {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id])
+  code      String   @unique
+  createdAt DateTime @default(now())
+}
+
+// 推荐记录
+model ReferralRecord {
+  id              String   @id @default(cuid())
+  referrerUserId  String
+  referrer        User     @relation(fields: [referrerUserId], references: [id])
+  newUserId       String
+  rewardStatus    String   @default("pending") // pending/awarded
+  createdAt       DateTime @default(now())
+}
+
+// 店员白名单：由门店密钥持有者在 Web 工作台授权，店员凭本人微信登录态使用工作台
+model StaffMember {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id])
+  name      String // 店员姓名/备注
+  status    String   @default("active") // active/disabled
+  createdAt DateTime @default(now())
+}
+
+model Address {
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id])
+  contact   String
+  phone     String
+  region    String
+  detail    String
+  isDefault Boolean @default(false)
+}
+
+// ---------- 商品与服务 ----------
+model Product {
+  id          String  @id @default(cuid())
+  category    String // 干洗/水洗/熨烫/鞋包/家纺
+  name        String
+  desc        String?
+  image       String?
+  priceFen    Int // 单件价（分）
+  cycleText   String? // 服务周期文案
+  detailJson  Json? // 图文详情（服务说明/流程/价格说明/注意事项）
+  status      String  @default("on") // on/off
+  sort        Int     @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// ---------- 团购（自营套餐券） ----------
+model GroupProduct {
+  id            String   @id @default(cuid())
+  name          String
+  image         String?
+  priceFen      Int // 售价（分）
+  originalFen   Int? // 参考价（分）
+  coverSpec     Json // 覆盖内容：件数/品类/加价边界
+  rulesJson     Json // 使用规则/有效期/限购/适用门店
+  validFrom     DateTime
+  validTo       DateTime
+  stock         Int      @default(-1) // -1 不限
+  perUserLimit  Int      @default(0) // 0 不限购
+  status        String   @default("on") // on/off/soldout
+  sort          Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  coupons CouponAsset[]
+}
+
+// 券资产（购券订单与洗护订单分离：券先购买成资产，再核销使用）
+model CouponAsset {
+  id            String   @id @default(cuid())
+  code          String   @unique // 核销券号（动态码由服务端签发，不落库明文长期有效）
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+  groupProductId String
+  groupProduct  GroupProduct @relation(fields: [groupProductId], references: [id])
+  status        String   @default("active") // active/locked/used/refunding/refunded/expired
+  lockedOrderId String? // 预约锁定的洗护订单
+  paidFen       Int // 快照：实付（分）
+  clientRequestId String? // 顾客一次购买的幂等号；null 兼容历史购券记录
+  payChannel    String? // wxpay/stored；历史记录允许为空
+  snapshotJson  Json // 成交快照：名称/规则/有效期
+  purchasedAt   DateTime @default(now())
+  usedAt        DateTime?
+  refundedAt    DateTime?
+
+  @@unique([userId, clientRequestId])
+}
+
+// 优惠券（金额券：满减/无门槛，参与订单结算；与团购券核销体系相互独立）
+model DiscountCoupon {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id])
+  title        String // 如「新人礼 · 满50减10」
+  amountFen    Int // 面额（分）
+  thresholdFen Int      @default(0) // 使用门槛（分，按商品金额计，不含取送费）
+  status       String   @default("active") // active/used/expired
+  source       String   @default("admin") // welcome 新人礼 / admin 后台发放
+  usedOrderId  String?
+  validFrom    DateTime @default(now())
+  validTo      DateTime
+  usedAt       DateTime?
+  createdAt    DateTime @default(now())
+
+  @@index([userId, status])
+}
+
+// 外部平台券（美团/抖音）人工核销登记，P0 为人工模式
+model ExternalCoupon {
+  id          String   @id @default(cuid())
+  platform    String // meituan/douyin
+  codeMasked  String // 打码存储（仅末 4 位）
+  codeHash    String?  @unique // sha256(券码原文)，防重复登记；原文不落库
+  status      String   @default("pending") // pending/verified/rejected/exception
+  verifyType  String   @default("manual") // P0 恒为 manual
+  staffId     String?
+  reviewStaffId String? // 复核人
+  orderId     String?
+  exceptionReason String?
+  createdAt   DateTime @default(now())
+  verifiedAt  DateTime?
+
+  @@index([status, createdAt])
+}
+
+// ---------- 洗护订单 ----------
+model WashOrder {
+  id            String   @id @default(cuid())
+  orderNo       String   @unique // JFyyyymmddNNN
+  userId        String?
+  user          User?    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  customerProfileId String?
+  customerProfile CustomerProfile? @relation(fields: [customerProfileId], references: [id])
+  source        String   @default("miniprogram") // miniprogram/staff_web/staff_miniapp
+  createdBy     String?
+  clientRequestId String? @unique // 店员一次录单的幂等号；兼容历史订单
+  requestHash   String? // 同一幂等号必须对应同一份建单参数
+  remark        String? @db.VarChar(200) // 顾客备注快照
+  status        String // draft/pending_pay/pending_pickup/received/washing/qc/pending_delivery/delivering/completed/cancelled/exception
+  pickupType    String // home/store
+  deliveryType  String // home/store
+  addressId     String?
+  addressSnap   Json? // 下单时地址快照，避免用户后续编辑地址影响订单
+  pickupSlotId  String?
+  deliverySlotId String?
+  goodsFen      Int @default(0)
+  deliveryFen   Int @default(0)
+  deliveryFreeFen Int @default(0)
+  couponFen     Int @default(0)
+  diffFen       Int @default(0) // 补差（正补收/负退款）
+  payableFen    Int @default(0)
+  paidFen       Int @default(0)
+  payStatus     String @default("unpaid") // unpaid/paying/paid/refunding/refunded
+  etaText       String?
+  staffNote     String? // 门店内部订单备注，不向顾客端展示
+  garmentReviewStatus String @default("pending") // pending/reviewed，独立于订单洗护状态
+  garmentReviewedBy String?
+  garmentReviewedAt DateTime?
+  garmentRevision Int @default(0) // 建档或资料编辑版本，复核必须匹配当前版本
+  garmentReviewedRevision Int @default(0) // 最近一次复核对应的衣物档案版本
+  expectedGarmentCount Int? // 门店确认的本单应收衣件数
+  garmentSequence Int @default(0) // 原子分配衣物编号序号
+  createdAt     DateTime @default(now())
+  paidAt        DateTime?
+  completedAt   DateTime?
+
+  items    OrderItem[]
+  garments Garment[]
+  payments PaymentRecord[]
+  statusLogs OrderStatusLog[]
+  @@index([customerProfileId, createdAt])
+  @@index([source, createdAt])
+}
+
+// 订单状态流水：每次状态变化留痕，支撑用户端步骤条时间轴与售后追溯
+model OrderStatusLog {
+  id        String   @id @default(cuid())
+  orderId   String
+  order     WashOrder @relation(fields: [orderId], references: [id])
+  status    String // 流转到的状态
+  createdAt DateTime @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+model OrderItem {
+  id         String  @id @default(cuid())
+  orderId    String
+  order      WashOrder @relation(fields: [orderId], references: [id])
+  productId  String
+  nameSnap   String
+  imageSnap  String? // 商品图快照（下单时刻）
+  priceSnapFen Int
+  qty        Int
+  coveredByCoupon Boolean @default(false)
+}
+
+// 一件衣物一个永久编号，逐件建档、打印、扫码流转
+model Garment {
+  id          String   @id @default(cuid())
+  garmentNo   String   @unique // JF-yyyymmdd-NNN-MM
+  requestKey  String?  @unique // 单件建档幂等键，超时重试不重复建档
+  requestHash String?  @db.VarChar(64) // category/desc/photoUrls 规范化内容的 SHA-256
+  orderId     String
+  order       WashOrder @relation(fields: [orderId], references: [id])
+  category    String
+  desc        String?
+  photoUrls   Json? // 收衣拍照 URL 数组（MySQL 无数组列，用 Json 存储）
+  status      String   @default("received") // received/washing/qc/packing/done/exception
+  statusNote  String?  @db.VarChar(500)
+  exceptionOwner String?
+  exceptionStage String @default("awaiting_review") @db.VarChar(32) // awaiting_review/awaiting_customer/unresolved_long/resolved
+  exceptionResult String? @db.VarChar(500)
+  exceptionResolvedAt DateTime?
+  statusUpdatedAt DateTime @default(now())
+  version     Int      @default(1) // 资料与状态变更的乐观锁版本
+  createdBy   String?
+  updatedBy   String?
+  labelStatus String   @default("pending") // pending/printed/reprinted/voided
+  photoAudit  Json? // [{url, purpose, staffId, uploadedAt}] 补拍审计
+  statusLogs  GarmentStatusLog[]
+  exceptionLogs GarmentExceptionLog[]
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+// 单件衣物异常处理审计：每次处理不可变记录，保留异常多周期历史。
+model GarmentExceptionLog {
+  id         String   @id @default(cuid())
+  garmentId  String
+  garment    Garment  @relation(fields: [garmentId], references: [id], onDelete: Restrict)
+  actor      String
+  owner      String
+  stage      String   @db.VarChar(32)
+  result     String   @db.VarChar(500)
+  resolvedAt DateTime?
+  version    Int
+  createdAt  DateTime @default(now())
+
+  @@index([garmentId, createdAt])
+}
+
+// 单件衣物状态流水：与状态条件更新在同一事务写入。
+model GarmentStatusLog {
+  id         String   @id @default(cuid())
+  garmentId  String
+  garment    Garment  @relation(fields: [garmentId], references: [id], onDelete: Restrict)
+  fromStatus String
+  toStatus   String
+  note       String?  @db.VarChar(500)
+  staffId    String?
+  createdAt  DateTime @default(now())
+
+  @@index([garmentId, createdAt])
+  @@index([staffId, createdAt])
+}
+
+// ---------- 支付 ----------
+model PaymentRecord {
+  id          String   @id @default(cuid())
+  orderId     String
+  order       WashOrder @relation(fields: [orderId], references: [id])
+  scene       String // order/group/diff/recharge(P1)
+  channel     String @default("wxpay")
+  amountFen   Int
+  status      String @default("created") // created/paid/failed/refunding/refunded/closed
+  outTradeNo  String   @unique
+  transactionId String? // 微信支付流水号
+  staffId     String? // 线下收款操作店员
+  note        String? @db.VarChar(100) // 线下收款说明
+  createdAt   DateTime @default(now())
+  paidAt      DateTime?
+  refundedAt  DateTime? // 退款时间（status=refunded 时记录）
+  refundedBy  String? // 人工退款登记店员
+  refundNote  String? @db.VarChar(100)
+}
+
+// ---------- 装修与内容发布 ----------
+model ContentRelease {
+  id          String   @id @default(cuid())
+  version     Int      @unique
+  status      String   @default("draft") // draft/published/archived
+  payloadJson Json // 品牌/Banner/公告/导航/专区/素材引用
+  createdBy   String?
+  publishedAt DateTime?
+  createdAt   DateTime @default(now())
+}

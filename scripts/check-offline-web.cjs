@@ -1,0 +1,517 @@
+// 浏览器验收：仅允许回环地址，使用 check-offline-orders.cjs --serve 创建的隔离数据。
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const puppeteer = require(require.resolve('puppeteer-core', { paths: [path.resolve(__dirname, '..'), 'C:/Users/Admin/.workbuddy/binaries/node/workspace'] }));
+const target = new URL(process.argv[2] || '');
+assert.ok(['127.0.0.1', 'localhost'].includes(target.hostname), 'Only a local isolated server is allowed');
+async function main() {
+  const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, protocolTimeout: 180000, args: ['--no-sandbox', '--disable-gpu'] });
+  const page = await browser.newPage();
+  const errors = [];
+  const profilePhone = '139' + String(Date.now()).slice(-8);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('error', error => console.error('Page runtime:', error.message));
+  page.on('dialog', dialog => dialog.accept(dialog.type() === 'prompt' ? '浏览器验收已实际退还' : undefined));
+  try {
+    await page.setViewport({ width: 1280, height: 1000 });
+    await page.goto(target.href, { waitUntil: 'networkidle0' });
+    await page.type('#staffKey', 'offline-verification-only');
+    await page.evaluate(() => saveKey());
+    await page.evaluate(() => switchTab('order'));
+    await page.waitForFunction(() => offlineProducts.length > 0);
+    await page.evaluate(() => { document.querySelector('.offline-order-card').open = true; document.getElementById('offlineCustomerQuery').value = '13800000001'; });
+    await page.evaluate(() => searchOfflineCustomers());
+    assert.equal(await page.evaluate(() => offlineProfiles.length), 1);
+    await page.evaluate(() => {
+      selectOfflineProfile(0);
+      const row = document.querySelector('#offlineItemRows .offline-product-row');
+      row.querySelector('select').value = offlineProducts[0].id;
+      row.querySelector('input').value = '2';
+      document.getElementById('offlinePickupType').value = 'home';
+      document.getElementById('offlineDeliveryFen').value = '0';
+      const fields = { offlineContact: '验收联系人', offlinePhone: '13800000003', offlineRegion: '北京', offlineDetail: '浏览器验收地址', offlineRemark: '草稿恢复验证' };
+      Object.entries(fields).forEach(([id, value]) => document.getElementById(id).value = value);
+      toggleOfflineAddress(); selectOfflineSlot(offlineSlotDays()[1].value, '13:00-15:00'); persistOfflineDraft();
+    });
+    assert.match(await page.$eval('#offlinePickupSlot', el => el.value), /^\d{4}-\d{2}-\d{2} 13:00-15:00$/);
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('#offlineSlotTimes .offline-slot-option.active')].map(button => button.dataset.slotTime).join('')), '13:00-15:00');
+    await page.waitForSelector('#offlineProfileAddressSelect');
+    const addressId = await page.$eval('#offlineProfileAddressSelect', select => select.options[1].value);
+    await page.select('#offlineProfileAddressSelect', addressId);
+    assert.equal(await page.$eval('#offlineContact', el => el.value), '测试顾客');
+    assert.equal(await page.$eval('#offlineRegion', el => el.value), '北京朝阳区');
+    assert.equal(await page.$eval('#offlineDetail', el => el.value), '测试路1号');
+    await page.evaluate(() => {
+      const fields = { offlineContact: '验收联系人', offlinePhone: '13800000003', offlineRegion: '北京', offlineDetail: '浏览器验收地址' };
+      Object.entries(fields).forEach(([id, value]) => document.getElementById(id).value = value); persistOfflineDraft();
+    });
+    const originalProduct = await page.$eval('#offlineItemRows select', el => el.value);
+    await page.reload({ waitUntil: 'networkidle0' });
+    await page.waitForFunction(() => offlineProducts.length > 0);
+    assert.equal(await page.$eval('#offlineItemRows select', el => el.value), originalProduct);
+    assert.equal(await page.$eval('#offlineItemRows input', el => el.value), '2');
+    assert.equal(await page.$eval('#offlineDeliveryFen', el => el.value), '0');
+    assert.equal(await page.$eval('#offlineDetail', el => el.value), '浏览器验收地址');
+    assert.match(await page.$eval('#offlinePickupSlot', el => el.value), /^\d{4}-\d{2}-\d{2} 13:00-15:00$/);
+    assert.equal(await page.$eval('#offlineSlotTimes .offline-slot-option.active', el => el.dataset.slotTime), '13:00-15:00');
+    // 服务端已建单但首个响应丢失，刷新后必须仍复用同一编号/载荷。
+    await page.evaluate(() => {
+      window.originalFetch = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await window.originalFetch(...args);
+        if (String(args[0]).endsWith('/staff/orders/offline') && args[1]?.method === 'POST') throw new Error('模拟响应丢失');
+        return response;
+      };
+    });
+    await page.evaluate(() => Promise.all([createOfflineOrder(), createOfflineOrder()]));
+    const pending = await page.evaluate(() => JSON.parse(localStorage.getItem(OFFLINE_DRAFT_KEY)));
+    assert.ok(pending.key); assert.equal(pending.payload.items[0].productId, originalProduct);
+    assert.equal(await page.$eval('#offlineRemark', el => el.disabled), true);
+    await page.reload({ waitUntil: 'networkidle0' });
+    await page.waitForFunction(() => offlineProducts.length > 0);
+    assert.equal(await page.evaluate(() => offlineRequestKey), pending.key);
+    assert.equal(await page.$eval('#offlineItemRows select', el => el.value), originalProduct);
+    assert.equal(await page.$eval('#offlineRemark', el => el.disabled), true);
+    await page.evaluate(() => createOfflineOrder());
+    const order = await page.evaluate(() => currentOrder);
+    assert.ok(order && order.id); assert.equal(order.deliveryFen, 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem(OFFLINE_DRAFT_KEY)), null);
+    assert.equal(await page.evaluate(() => selectedOfflineProfile), null);
+    assert.equal(await page.$eval('#offlineItemRows select', el => el.value), '');
+    // 重试返回同一订单：相同请求编号再次请求必须仍为当前订单。
+    const repeated = await page.evaluate(async pending => offlineRequest('/staff/orders/offline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...pending.payload, clientRequestId: pending.key }) }), pending);
+    assert.equal(repeated.id, order.id);
+    await page.evaluate(() => { document.getElementById('offlinePayNote').value = '浏览器现金收款'; });
+    await page.evaluate(() => Promise.all([recordOfflinePayment(), recordOfflinePayment()]));
+    assert.equal(await page.evaluate(() => currentOrder.payStatus), 'paid');
+    assert.equal(await page.$eval('#orderInfoCard', el => el.classList.contains('hidden')), false);
+    assert.ok((await page.$eval('#oMeta', el => el.textContent)).includes('浏览器现金收款'));
+    // 收衣建档后可单件或整单打印 50×30mm 水洗唛，打印不修改衣物状态。
+    await page.evaluate(() => advanceOrder('received', '已收衣'));
+    await page.waitForFunction(() => currentOrder && currentOrder.status === 'received');
+    await page.evaluate(() => {
+      addGarmentRow();
+      document.querySelector('#gForm .g-desc').value = '深蓝色 <验收>';
+      persistGarmentDrafts();
+    });
+    const garmentDraft = await page.evaluate(() => JSON.parse(localStorage.getItem(garmentDraftKey(currentOrder.id)))[0]);
+    assert.ok(garmentDraft.requestKey);
+    // 刷新后恢复原单草稿和 requestKey；重复点击只发送一次建档请求。
+    await page.reload({ waitUntil: 'networkidle0' });
+    await page.evaluate(() => switchTab('order'));
+    await page.waitForFunction(() => offlineProducts.length > 0);
+    await page.evaluate(id => loadOrder(id), order.id);
+    await page.waitForFunction(id => currentOrder?.id === id && document.querySelector('#gForm .g-row'), {}, order.id);
+    assert.equal(await page.$eval('#gForm .g-desc', el => el.value), '深蓝色 <验收>');
+    assert.equal(await page.evaluate(() => document.querySelector('#gForm .g-row')._requestKey), garmentDraft.requestKey);
+    await page.evaluate(() => {
+      window.originalFetch = window.fetch;
+      window.garmentCreates = 0;
+      window.fetch = (url, options) => {
+        if (String(url).includes('/garments') && options?.method === 'POST') window.garmentCreates++;
+        return window.originalFetch(url, options);
+      };
+    });
+    await page.evaluate(() => Promise.all([submitGarments(), submitGarments()]));
+    await page.waitForFunction(() => currentOrderGarments.length === 1);
+    assert.equal(await page.evaluate(() => window.garmentCreates), 1);
+    assert.equal(await page.evaluate(() => localStorage.getItem(garmentDraftKey(currentOrder.id))), null);
+    await page.evaluate(() => { window.fetch = window.originalFetch; });
+    assert.equal(await page.$eval('#gPrintAllBtn', el => el.disabled), false);
+    assert.equal(await page.$$eval('#gList .g-item-actions button', buttons => buttons.filter(button => button.textContent === '打印水洗唛').length), 1);
+    await page.evaluate(() => {
+      window.originalOpen = window.open;
+      window.printVerification = { html: '', printed: false };
+      window.open = () => ({
+        document: { write: html => { window.printVerification.html = html; }, close() {} },
+        focus() {}, print() { window.printVerification.printed = true; }, closed: false,
+      });
+      printGarmentLabels(currentOrderGarments);
+    });
+    await page.waitForFunction(() => window.printVerification.printed);
+    const printHtml = await page.evaluate(() => window.printVerification.html);
+    assert.ok(printHtml.includes('size:50mm 30mm'));
+    assert.ok(printHtml.includes('class="wash-label-barcode"'));
+    assert.ok(printHtml.includes('深蓝色 &lt;验收&gt;'));
+    assert.ok(!printHtml.includes('深蓝色 <验收>'));
+    assert.equal(await page.evaluate(() => currentOrderGarments[0].labelStatus), 'pending');
+    await page.evaluate(() => { window.open = window.originalOpen; });
+    // 较早请求即使最后返回，也不能用空清单/旧版本覆盖较新的工作区。
+    await page.evaluate(async () => {
+      const realFetch = window.fetch;
+      let calls = 0;
+      let releaseFirst;
+      window.fetch = async (url, options) => {
+        if (String(url).includes('/garment-workspace') && ++calls === 1) {
+          const response = await realFetch(url, options);
+          const stale = await response.json();
+          await new Promise(resolve => { releaseFirst = resolve; });
+          return new Response(JSON.stringify({ ...stale, items: [], revision: 999 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return realFetch(url, options);
+      };
+      const first = loadGarments(currentOrder.id);
+      const second = loadGarments(currentOrder.id);
+      await second;
+      releaseFirst();
+      await first;
+      window.fetch = realFetch;
+    });
+    assert.equal(await page.evaluate(() => currentOrderGarments.length), 1);
+    assert.notEqual(await page.evaluate(() => currentGarmentRevision), 999);
+    await page.evaluate(() => reviewGarments());
+    await page.waitForFunction(() => document.getElementById('gReviewState').textContent.includes('已复核'));
+    await page.evaluate(() => advanceGarment(currentOrderGarments[0], 'washing', '洗护中'));
+    await page.waitForFunction(() => currentOrderGarments[0]?.status === 'washing');
+    assert.equal(await page.evaluate(() => currentOrderGarments[0].version), 2);
+    assert.equal(await page.evaluate(() => currentOrderGarments[0].statusLogs.length), 1);
+    // 异常工作台真实隔离接口：保存阶段、历史与解决记录，不隐式推进衣物状态。
+    await page.evaluate(() => advanceGarment(currentOrderGarments[0], 'exception', '异常'));
+    await page.waitForFunction(() => currentOrderGarments[0]?.status === 'exception');
+    await page.evaluate(async () => { document.getElementById('garmentQueueType').value = 'exception'; document.getElementById('garmentExceptionStage').value = ''; await loadGarmentQueue(1); const task = garmentQueueTasks.find(item => item.garment?.id === currentOrderGarments[0].id); await showGarmentException(task.garment); });
+    await page.type('#exceptionOwner', '浏览器责任店员');
+    await page.select('#exceptionStage', 'awaiting_customer'); await page.type('#exceptionResult', '已复检，等待顾客确认');
+    await page.click('#exceptionResolutionForm button[type="submit"]');
+    await page.waitForFunction(() => document.querySelector('#exceptionHistory')?.textContent.includes('等待顾客确认'));
+    assert.ok((await page.$eval('#exceptionHistory', el => el.textContent)).includes('key'));
+    await page.select('#exceptionStage', 'resolved'); await page.$eval('#exceptionResult', el => el.value = '顾客已确认处理结果');
+    await page.click('#exceptionResolutionForm button[type="submit"]');
+    await page.waitForFunction(() => document.querySelector('#exceptionHistory')?.textContent.includes('顾客已确认处理结果'));
+    assert.ok((await page.$eval('#exceptionHistory', el => el.textContent)).includes('已复检'));
+    await page.evaluate(async () => { await loadGarments(currentOrder.id); });
+    assert.equal(await page.evaluate(() => currentOrderGarments[0].status), 'exception');
+    assert.equal(await page.evaluate(() => currentOrderGarments[0].exceptionStage), 'resolved');
+    await page.evaluate(async () => { document.getElementById('garmentExceptionStage').value = 'resolved'; await loadGarmentQueue(1); });
+    assert.ok((await page.$eval('#garmentQueueList', el => el.textContent)).includes('顾客已确认处理结果'));
+    // React 洗护待办队列：行与视图状态一致，按钮真实打开处理面板/订单，空态、503 重试、分页接线与手机布局。
+    const queueLoad = pageNumber => page.evaluate(page => loadGarmentQueue(page), pageNumber);
+    await page.evaluate(() => { document.getElementById('garmentQueueType').value = 'exception'; document.getElementById('garmentExceptionStage').value = 'resolved'; document.getElementById('garmentQueueOrderStatus').value = ''; });
+    await queueLoad(1);
+    assert.equal(await page.evaluate(() => garmentQueueView.phase), 'ready');
+    assert.ok(await page.evaluate(() => garmentQueueTasks.length >= 1));
+    assert.equal(await page.$$eval('#garmentQueueList .ops-task', rows => rows.length), await page.evaluate(() => garmentQueueTasks.length));
+    assert.equal(await page.$$eval('#garmentQueueList .ops-task[data-task-type="exception"]', rows => rows.length), await page.evaluate(() => garmentQueueTasks.length));
+    assert.ok((await page.$eval('#garmentQueueList', el => el.textContent)).includes('顾客已确认处理结果'));
+    assert.deepEqual(await page.$$eval('#garmentQueueList .ops-task:first-child .ops-task-actions button', buttons => buttons.map(button => button.textContent)), ['处理 / 历史', '查看衣物']);
+    const exceptionGarmentNo = await page.evaluate(() => currentOrderGarments[0].garmentNo);
+    // 隔离服务是内存态，历史运行可能留下其它异常任务：按衣物号定位本次任务的行，不假设首行。
+    const exceptionRowIndex = await page.evaluate(no => garmentQueueTasks.findIndex(task => task.garment?.garmentNo === no), exceptionGarmentNo);
+    assert.ok(exceptionRowIndex >= 0, 'current garment appears in the resolved-exception queue');
+    const exceptionRow = `#garmentQueueList .ops-task:nth-child(${exceptionRowIndex + 1})`;
+    assert.ok((await page.$eval(exceptionRow, el => el.textContent)).includes(exceptionGarmentNo));
+    await page.click(`${exceptionRow} .mini-btn:not(.ok)`);
+    await page.waitForFunction(no => !document.getElementById('garmentExceptionPanel').classList.contains('hidden') && document.querySelector('#garmentExceptionPanel h3')?.textContent.includes(no), {}, exceptionGarmentNo);
+    assert.equal(await page.$eval('#exceptionResolutionForm button[type="submit"]', button => button.disabled), false, 'garment is still in exception status, so the resolution form stays writable');
+    await page.click('#garmentExceptionPanel .member-close-button');
+    assert.equal(await page.$eval('#garmentExceptionPanel', panel => panel.classList.contains('hidden')), true);
+    await page.evaluate(() => { window.savedOrderView = currentOrder; document.getElementById('orderNo').value = ''; showOrderList(); });
+    await page.click(`${exceptionRow} .mini-btn.ok`);
+    await page.waitForFunction(id => currentOrder?.id === id, {}, await page.evaluate(() => window.savedOrderView.id));
+    // 空态：无匹配待办时显示引导，不残留任务行。
+    await page.evaluate(() => { document.getElementById('garmentQueueType').value = 'missing'; document.getElementById('garmentQueueOrderStatus').value = 'cancelled'; });
+    await queueLoad(1);
+    assert.equal(await page.$eval('#garmentQueueList .order-empty-title', el => el.textContent), '当前没有符合条件的待办任务');
+    assert.equal(await page.$$eval('#garmentQueueList .ops-task', rows => rows.length), 0);
+    // 失败态：显示服务端消息，重试按钮恢复列表（隔离数据不足一页，故无分页）。
+    await page.evaluate(() => {
+      document.getElementById('garmentQueueType').value = 'all'; document.getElementById('garmentQueueOrderStatus').value = '';
+      window.queueFetch = window.fetch;
+      window.fetch = (url, options) => String(url).includes('/staff/garment-work-queue')
+        ? Promise.resolve(new Response(JSON.stringify({ message: '模拟待办暂不可用' }), { status: 503, headers: { 'Content-Type': 'application/json' } }))
+        : window.queueFetch(url, options);
+    });
+    await queueLoad(1);
+    await page.waitForSelector('#garmentQueueList .order-error');
+    assert.ok((await page.$eval('#garmentQueueList .order-error', el => el.textContent)).includes('模拟待办暂不可用'));
+    assert.equal(await page.$('#garmentQueueList .online-ledger-pagination'), null, 'no pager for an error state');
+    await page.evaluate(() => { window.fetch = window.queueFetch; });
+    await page.click('#garmentQueueList .order-error .mini-btn');
+    await page.waitForFunction(() => garmentQueueView.phase === 'ready' && document.querySelectorAll('#garmentQueueList .ops-task').length >= 1);
+    // 分页接线（明确夹具）：共 3 页，按钮触发真实翻页请求并携带正确 page 参数。
+    await page.evaluate(() => {
+      window.queueFetch = window.fetch;
+      window.garmentQueueRequests = [];
+      window.fetch = (url, options) => {
+        if (!String(url).includes('/staff/garment-work-queue')) return window.queueFetch(url, options);
+        const params = new URL(String(url), location.origin).searchParams; window.garmentQueueRequests.push(params);
+        const current = Number(params.get('page'));
+        return Promise.resolve(new Response(JSON.stringify({ items: [{ taskType: 'review', garment: { garmentNo: 'JF-PAGER-GARMENT' }, order: { orderNo: 'JF-PAGER-ORDER', status: 'washing' }, detail: '分页夹具任务' }], total: 45, page: current, totalPages: 3, slaHours: 48, warningHours: 6 }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      };
+    });
+    await queueLoad(1);
+    await page.waitForFunction(() => document.querySelector('#garmentQueueList .online-ledger-pagination')?.textContent.includes('共 45 项 · 第 1/3 页'));
+    assert.equal(await page.$eval('#garmentQueueList .online-ledger-pagination button:first-child', button => button.disabled), true);
+    assert.equal(await page.$eval('#garmentQueueList .online-ledger-pagination button:last-child', button => button.disabled), false);
+    assert.ok((await page.$eval('#garmentQueueList', el => el.textContent)).includes('待复核') && (await page.$eval('#garmentQueueList', el => el.textContent)).includes('JF-PAGER-GARMENT · 洗护中'));
+    await page.click('#garmentQueueList .online-ledger-pagination button:last-child');
+    await page.waitForFunction(() => document.querySelector('#garmentQueueList .online-ledger-pagination')?.textContent.includes('第 2/3 页'));
+    assert.equal(await page.evaluate(() => window.garmentQueueRequests.at(-1).get('page')), '2');
+    await page.click('#garmentQueueList .online-ledger-pagination button:first-child');
+    await page.waitForFunction(() => document.querySelector('#garmentQueueList .online-ledger-pagination')?.textContent.includes('第 1/3 页'));
+    await page.evaluate(() => { window.fetch = window.queueFetch; });
+    await queueLoad(1);
+    await page.waitForFunction(() => garmentQueueView.phase === 'ready' && !document.querySelector('#garmentQueueList .order-loading'));
+    // 手机宽度下任务行纵向排列，不产生横向溢出。
+    await page.setViewport({ width: 390, height: 1000 });
+    assert.equal(await page.$eval('#garmentQueueList .ops-task', row => getComputedStyle(row).flexDirection), 'column');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Garment queue horizontal overflow at 390px');
+    await page.setViewport({ width: 1280, height: 1000 });
+    // “查看衣物”经由 openGarmentOrder 把订单号写入了搜索框（既有行为），复原以免影响后续全量列表断言。
+    // 与原流程一致：loadOrder 不刷新衣物列表，推进前须经 loadGarments 取得最新版本。
+    await page.evaluate(id => { document.getElementById('orderNo').value = ''; loadOrder(id); }, order.id);
+    await page.waitForFunction(id => currentOrder?.id === id, {}, order.id);
+    await page.evaluate(id => loadGarments(id), order.id);
+    await page.waitForFunction(id => currentOrderGarments[0]?.orderId === id || currentOrderGarments.length > 0, {}, order.id);
+    await page.evaluate(() => advanceGarment(currentOrderGarments[0], 'washing', '洗护中'));
+    await page.waitForFunction(() => currentOrderGarments[0]?.status === 'washing');
+    await page.evaluate(() => refundOrder());
+    const refundMeta = await page.$eval('#oMeta', el => el.textContent);
+    assert.ok(refundMeta.includes('退款店员：key'));
+    assert.ok(refundMeta.includes('浏览器验收已实际退还'));
+    assert.ok(refundMeta.includes('浏览器现金收款'));
+    await page.evaluate(() => setOrderStatusFilter(''));
+    await page.waitForFunction(() => !document.querySelector('.order-loading'));
+    assert.equal(await page.$eval('#orderInfoCard', el => el.classList.contains('hidden')), true);
+    assert.ok(await page.evaluate(() => orderQueue.pagination.total > 50 && orderQueue.pagination.totalPages === Math.ceil(orderQueue.pagination.total / 10)));
+    assert.equal(await page.$$eval('#orderList .order-list-row', rows => rows.length), 10);
+    await page.evaluate(() => loadOrderList(6));
+    await page.waitForFunction(() => orderQueue.pagination.page === 6 && !document.querySelector('#orderList .order-loading'));
+    assert.ok(await page.evaluate(() => staffOrders.length > 0 && staffOrders.length <= 10));
+    assert.ok((await page.$eval('#orderListCount', el => el.textContent)).includes('第 6/'));
+    await page.evaluate(() => loadOrderList(1));
+    await page.waitForFunction(() => orderQueue.pagination.page === 1 && !document.querySelector('#orderList .order-loading'));
+    // React 订单队列：保持 7 子元素 DOM 契约，键盘可打开，勾选受控，分页按钮可用。
+    assert.deepEqual(await page.$eval('#orderList .order-list-row', row => [...row.children].map(child => `${child.tagName.toLowerCase()}.${child.className.split(' ')[0]}`)),
+      ['input.order-check', 'div.order-cell-main', 'span.order-status', 'span.', 'span.', 'span.order-cell-sub', 'div.order-cell-address']);
+    assert.equal(await page.$eval('#orderList .order-list-row .order-cell-main', cell => cell.getAttribute('role') + '/' + cell.tabIndex), 'link/0');
+    const firstOrderNo = await page.$eval('#orderList .order-list-row .order-cell-main', cell => cell.getAttribute('aria-label'));
+    await page.focus('#orderList .order-list-row .order-cell-main');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => currentOrder && !document.getElementById('orderInfoCard').classList.contains('hidden'));
+    assert.ok(firstOrderNo.includes(await page.evaluate(() => currentOrder.orderNo)));
+    await page.evaluate(() => loadOrderList(1));
+    await page.waitForFunction(() => orderQueue.pagination.page === 1 && !document.querySelector('#orderList .order-loading'));
+    await page.click('#orderList .order-list-row:nth-child(1) .order-check');
+    await page.waitForFunction(() => document.querySelector('#orderList .order-list-row').classList.contains('selected'));
+    assert.equal(await page.evaluate(() => selectedOrderIds.size), 1);
+    assert.equal(await page.evaluate(() => document.querySelector('#orderList .order-list-row .order-check').checked && !document.getElementById('orderSelectAll').checked), true);
+    await page.evaluate(() => toggleOrderSelection(true));
+    await page.waitForFunction(() => document.querySelectorAll('#orderList .order-list-row.selected').length === 10 && document.getElementById('orderSelectAll').checked);
+    assert.equal(await page.$$eval('#orderList .order-check', boxes => boxes.every(box => box.checked)), true);
+    await page.evaluate(() => toggleOrderSelection(false));
+    await page.waitForFunction(() => document.querySelectorAll('#orderList .order-list-row.selected').length === 0 && !document.getElementById('orderSelectAll').checked);
+    assert.ok(await page.$eval('#orderBulkStatus', select => select.options.length > 1), 'bulk target statuses are populated from the page rows');
+    // 分页：首页禁用上一页；页码按钮与下一页按钮均触发真实翻页。
+    assert.equal(await page.$eval('#orderPagination .mini-btn:first-child', button => button.disabled), true);
+    assert.equal(await page.$eval('#orderPagination .mini-btn:last-child', button => button.disabled), false);
+    await page.click('#orderPagination .order-page-button[aria-label="第 2 页"]');
+    await page.waitForFunction(() => orderQueue.pagination.page === 2 && !document.querySelector('#orderList .order-loading'));
+    assert.equal(await page.$eval('#orderPagination [aria-current="page"]', button => button.className.includes('active') + '/' + button.textContent), 'true/2');
+    await page.click('#orderPagination .mini-btn:last-child');
+    await page.waitForFunction(() => orderQueue.pagination.page === 3 && !document.querySelector('#orderList .order-loading'));
+    await page.click('#orderPagination .mini-btn:first-child');
+    await page.waitForFunction(() => orderQueue.pagination.page === 2 && !document.querySelector('#orderList .order-loading'));
+    // 桌面宽度下分页按钮在同一行、按内容宽度排列（页码不被基础 button 的 100% 宽度撑满）。
+    const paginationLayout = await page.$$eval('#orderPagination button', buttons => ({ tops: new Set(buttons.map(button => Math.round(button.getBoundingClientRect().top))).size, widestPage: Math.max(...buttons.filter(button => button.classList.contains('order-page-button')).map(button => button.getBoundingClientRect().width)) }));
+    assert.deepEqual(paginationLayout, { tops: 1, widestPage: 36 });
+    // 失败态：显示服务端消息，分页清空，重试按钮恢复列表。
+    await page.evaluate(() => {
+      window.queueFetch = window.fetch;
+      window.fetch = (url, options) => /\/staff\/(coupons\/)?orders\?/.test(String(url))
+        ? Promise.resolve(new Response(JSON.stringify({ message: '模拟队列暂不可用' }), { status: 503, headers: { 'Content-Type': 'application/json' } }))
+        : window.queueFetch(url, options);
+    });
+    await page.evaluate(() => loadOrderList(1));
+    await page.waitForSelector('#orderList .order-error');
+    assert.ok((await page.$eval('#orderList .order-error', el => el.textContent)).includes('模拟队列暂不可用'));
+    assert.equal(await page.$eval('#orderListCount', el => el.textContent), '加载失败');
+    assert.equal(await page.$$eval('#orderList .order-list-row', rows => rows.length), 0);
+    assert.equal(await page.$eval('#orderPagination', el => el.textContent), '');
+    await page.evaluate(() => { window.fetch = window.queueFetch; });
+    await page.click('#orderList .order-error .mini-btn');
+    await page.waitForFunction(() => document.querySelectorAll('#orderList .order-list-row').length === 10 && !document.querySelector('.order-loading'));
+    assert.ok((await page.$eval('#orderListCount', el => el.textContent)).includes('共 '));
+    // 空态：关键词无结果时显示引导，分页清空；清除后恢复。
+    await page.evaluate(() => { document.getElementById('orderNo').value = 'zz-no-such-order-qq'; loadOrderList(1); });
+    await page.waitForSelector('#orderList .order-empty');
+    assert.equal(await page.$eval('#orderList .order-empty-title', el => el.textContent), '当前没有符合条件的订单');
+    assert.equal(await page.$eval('#orderPagination', el => el.textContent), '');
+    assert.ok((await page.$eval('#orderListCount', el => el.textContent)).includes('共 0 笔'));
+    await page.evaluate(() => { document.getElementById('orderNo').value = ''; loadOrderList(1); });
+    await page.waitForFunction(() => document.querySelectorAll('#orderList .order-list-row').length === 10 && !document.querySelector('.order-loading'));
+    // 手机宽度下，地址改由第 7 格 .order-cell-address 展示（行内重复块隐藏），且不产生横向溢出。
+    await page.setViewport({ width: 390, height: 1000 });
+    assert.notEqual(await page.$eval('#orderList .order-list-row .order-cell-address', el => getComputedStyle(el).display), 'none');
+    assert.ok((await page.$eval('#orderList .order-list-row', row => row.textContent)).length > 20);
+    assert.equal(await page.$eval('#orderList .order-list-row .order-address-mobile', el => getComputedStyle(el).display), 'none');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Order list horizontal overflow at 390px');
+    await page.setViewport({ width: 1280, height: 1000 });
+    // 确定的服务端拒绝应解锁草稿，允许用户修正。
+    await page.evaluate(() => {
+      selectedOfflineProfile = { id: 'missing-profile', status: 'active', name: '不可用档案' };
+      const row = document.querySelector('#offlineItemRows .offline-product-row'); row.querySelector('select').value = offlineProducts[0].id;
+      window.originalFetch = window.fetch;
+      window.fetch = (url, options) => String(url).endsWith('/staff/orders/offline') ? Promise.resolve(new Response(JSON.stringify({ message: '档案已停用' }), { status: 404 })) : window.originalFetch(url, options);
+    });
+    await page.evaluate(() => createOfflineOrder());
+    assert.equal(await page.evaluate(() => offlineRequestKey), null);
+    assert.equal(await page.$eval('#offlineRemark', el => el.disabled), false);
+    await page.evaluate(() => { window.fetch = window.originalFetch; });
+    await page.evaluate(() => { document.querySelector('.offline-order-card').open = true; });
+    for (const width of [1280, 390]) {
+      await page.setViewport({ width, height: 1000 });
+      const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, view: innerWidth }));
+      assert.ok(dimensions.scroll <= dimensions.view + 1, `Horizontal overflow at ${width}: ${JSON.stringify(dimensions)}`);
+    }
+    await page.evaluate(() => switchTab('stats'));
+    await page.waitForFunction(() => document.getElementById('statsSourceBreakdown').textContent.includes('门店代录：'));
+    await page.waitForFunction(() => document.querySelectorAll('#statsKpiMount .jf-stat-card').length === 4);
+    assert.equal(await page.$eval('#stOrders', el => el.textContent), await page.$eval('#statsKpiMount .jf-stat-card:nth-child(1) .jf-stat-value', el => el.textContent));
+    assert.equal(await page.$eval('#stRevenue', el => el.textContent), await page.$eval('#statsKpiMount .jf-stat-card:nth-child(2) .jf-stat-value', el => el.textContent));
+    assert.equal(await page.$eval('#stAvg', el => el.textContent), await page.$eval('#statsKpiMount .jf-stat-card:nth-child(3) .jf-stat-value', el => el.textContent));
+    assert.equal(await page.$eval('#stItems', el => el.textContent), await page.$eval('#statsKpiMount .jf-stat-card:nth-child(4) .jf-stat-value', el => el.textContent));
+    // React 趋势图与热门商品：与接口下发的视图状态一一对应，趋势柱具备可访问语义。
+    await page.waitForFunction(() => statsReportView && document.querySelectorAll('#trendChart .trend-bar').length > 0);
+    const report = await page.evaluate(() => statsReportView);
+    assert.equal(await page.$$eval('#trendChart .trend-bar', bars => bars.length), report.trend.length);
+    assert.equal(await page.$$eval('#topProducts .product-item', items => items.length), report.topProducts.length);
+    assert.equal(await page.$eval('#trendChart .trend-bar', bar => bar.getAttribute('role')), 'listitem');
+    assert.equal(await page.$eval('#topProducts .product-item:last-child .product-rank', el => el.textContent), String(report.topProducts.length));
+    assert.ok((await page.$eval('#trendChart', el => el.textContent)).includes(report.trend[report.trend.length - 1].date.slice(5)));
+    assert.ok((await page.$eval('#trendChart .trend-bar', bar => bar.style.height)).endsWith('%'));
+    for (const width of [1280, 390]) {
+      await page.setViewport({ width, height: 1000 });
+      const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, view: innerWidth }));
+      assert.ok(dimensions.scroll <= dimensions.view + 1, `Statistics horizontal overflow at ${width}: ${JSON.stringify(dimensions)}`);
+      assert.equal(await page.$eval('.jf-stats-grid', el => getComputedStyle(el).gridTemplateColumns.split(' ').length), width <= 768 ? 2 : 4);
+    }
+    // 一期档案在 Web 端的同意、创建防重、编辑和停用保持可用。
+    await page.evaluate(phone => {
+      switchTab('member'); showCustomerProfileForm();
+      document.getElementById('profileName').value = '浏览器档案验收';
+      document.getElementById('profilePhone').value = phone;
+      document.getElementById('profileAddress').value = '浏览器验收联系地址1号';
+      document.getElementById('profileNote').value = '浏览器验收服务备注';
+      document.getElementById('profileConsent').checked = false;
+    }, profilePhone);
+    await page.evaluate(() => createCustomerProfile());
+    assert.equal(await page.$eval('#profileName', el => el.value), '浏览器档案验收');
+    await page.evaluate(() => {
+      document.getElementById('profileConsent').checked = true;
+      window.originalFetch = window.fetch;
+      window.profileCreates = 0;
+      window.fetch = (url, options) => { if (String(url).endsWith('/staff/customers') && options?.method === 'POST') window.profileCreates++; return window.originalFetch(url, options); };
+    });
+    await page.evaluate(() => Promise.all([createCustomerProfile(), createCustomerProfile()]));
+    assert.equal(await page.evaluate(() => window.profileCreates), 1);
+    await page.waitForSelector('.customer-profile-row');
+    const profileId = await page.$eval('.customer-profile-row', el => el.dataset.profile);
+    assert.ok((await page.$eval('#profileDetailPanel', el => el.textContent)).includes('浏览器验收联系地址1号'));
+    assert.ok((await page.$eval('#profileDetailPanel', el => el.textContent)).includes('浏览器验收服务备注'));
+    // 仅夹具化统一账户响应；分别验证档案账户与线下独立分页账本，不发起真实充值。
+    await page.evaluate(() => {
+      window.originalBalanceFetch = window.fetch;
+      window.offlineLedgerRequests = [];
+      window.fetch = (url, options) => {
+        const parsed = new URL(String(url));
+        if (!parsed.pathname.includes('/staff/member-accounts/by-customer/')) return window.originalBalanceFetch(url, options);
+        if (parsed.pathname.endsWith('/ledger')) {
+          window.offlineLedgerRequests.push(parsed.searchParams);
+          const currentPage = Number(parsed.searchParams.get('page') || 1);
+          const items = currentPage === 1 ? [{ id: 'mock-ledger', type: 'recharge', deltaFen: 12345, balanceBeforeFen: 0, balanceAfterFen: 12345, sourceType: 'staff_recharge', sourceId: 'receipt-1', orderNo: 'JF-OFFLINE-LEDGER', channel: 'cash', operatorId: 'key', operatorName: '验收店员', note: '<验收流水>', status: 'posted', createdAt: '2026-11-24T10:00:00.000Z' }]
+            : [{ id: 'mock-ledger-2', type: 'recharge', deltaFen: 100, balanceBeforeFen: 0, balanceAfterFen: 100, sourceType: 'staff_recharge', sourceId: 'receipt-2', operatorId: 'key', operatorName: '验收店员', note: '第二页流水', status: 'posted', createdAt: '2026-11-24T09:00:00.000Z' }];
+          return Promise.resolve(new Response(JSON.stringify({ items, total: 11, page: currentPage, pageSize: 10, totalPages: 2 }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        }
+        return Promise.resolve(new Response(JSON.stringify({ profileId: 'mock-profile', account: { id: 'mock-account', status: 'active', currentBalanceFen: 12345, version: 7 }, links: [{ identityType: 'customer_profile' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      };
+    });
+    await page.evaluate(id => loadProfileBalance(id), profileId);
+    await page.evaluate(async id => { document.getElementById('offlineLedgerType').value = 'recharge'; await loadOfflineBalanceLedger(id, 1); }, profileId);
+    const offlineLedgerText = await page.$eval('#offlineBalanceLedgerList', el => el.textContent);
+    assert.ok((await page.$eval('#profileBalancePanel', el => el.textContent)).includes('¥123.45'));
+    assert.ok(offlineLedgerText.includes('<验收流水>') && offlineLedgerText.includes('JF-OFFLINE-LEDGER'));
+    assert.ok(offlineLedgerText.includes('+¥123.45') && offlineLedgerText.includes('¥0.00 → ¥123.45'));
+    assert.ok(offlineLedgerText.includes('验收店员') && offlineLedgerText.includes('第 1/2 页'));
+    assert.equal(await page.$('#offlineBalanceLedgerList script'), null);
+    assert.equal(await page.$eval('#profileBalancePanel [data-recharge-confirm]', el => el.checked), false);
+    await page.evaluate(id => loadOfflineBalanceLedger(id, 2), profileId);
+    await page.waitForFunction(() => document.getElementById('offlineBalanceLedgerList').textContent.includes('第 2/2 页'));
+    assert.ok((await page.$eval('#offlineBalanceLedgerList', el => el.textContent)).includes('第二页流水'));
+    const offlineLedgerQuery = await page.evaluate(() => Object.fromEntries(window.offlineLedgerRequests.find(params => params.get('type'))));
+    assert.equal(offlineLedgerQuery.type, 'recharge'); assert.equal(offlineLedgerQuery.pageSize, '10');
+    for (const width of [1280, 390]) {
+      await page.setViewport({ width, height: 1000 });
+      const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, view: innerWidth }));
+      assert.ok(dimensions.scroll <= dimensions.view + 1, `Offline ledger horizontal overflow at ${width}: ${JSON.stringify(dimensions)}`);
+    }
+    await page.evaluate(() => { window.fetch = window.originalBalanceFetch; });
+    await page.evaluate(id => editCustomerProfile(id), profileId);
+    await page.$eval('#profileEditArea [data-field="status"]', el => el.value = 'disabled');
+    await page.$eval('#profileEditArea [data-field="note"]', el => el.value = '验收停用');
+    await page.$eval('#profileEditArea [data-field="address"]', el => el.value = '更新后的验收地址2号');
+    await page.evaluate(id => saveCustomerProfile(id), profileId);
+    assert.ok((await page.$eval('.customer-profile-row', el => el.textContent)).includes('已停用'));
+    await page.evaluate(id => editCustomerProfile(id), profileId);
+    assert.equal(await page.$eval('#profileEditArea [data-field="status"]', el => el.value), 'disabled');
+    assert.equal(await page.$eval('#profileEditArea [data-field="address"]', el => el.value), '更新后的验收地址2号');
+    assert.equal(await page.$eval('#profileEditArea [data-field="note"]', el => el.value), '验收停用');
+    await page.evaluate(() => switchMemberWorkspace('online'));
+    await page.evaluate(() => {
+      window.originalLedgerFetch = window.fetch;
+      window.ledgerRequests = [];
+      window.fetch = (url, options) => {
+        if (String(url).includes('/staff/member-accounts/online-ledger')) {
+          const parsed = new URL(String(url));
+          window.ledgerRequests.push(parsed.searchParams);
+          if (parsed.pathname.endsWith('/export')) {
+            window.exportAuth = options.headers['x-staff-key'];
+            return Promise.resolve(new Response('\uFEFF"会员ID"\r\n"online-user"', { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8' } }));
+          }
+          const page = Number(parsed.searchParams.get('page'));
+          return Promise.resolve(new Response(JSON.stringify({
+            summary: { count: 21, rechargeFen: 0, spendFen: 5250, refundFen: 0, netDeltaFen: -5250 },
+            items: [{ id: 'web-ledger', userId: 'online-user', nickname: '<线上验收>', phone: '13800000001', deltaFen: -250, balanceBeforeFen: 10000, balanceAfterFen: 9750, type: 'spend', status: 'posted', sourceType: 'order_spend', sourceId: 'online-order', orderNo: 'JF20261127001', operatorId: 'key', operatorName: '门店后台', note: '<余额验收>', createdAt: '2026-11-27T08:00:00.000Z' }],
+            total: 21, page, pageSize: 10, totalPages: 3,
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        }
+        return window.originalLedgerFetch(url, options);
+      };
+      document.getElementById('ledgerMember').value = '13800000001';
+      document.getElementById('ledgerType').value = 'spend';
+      document.getElementById('ledgerStartAt').value = '2026-11-01T00:00';
+      document.getElementById('ledgerEndAt').value = '2026-11-30T23:59';
+      document.getElementById('ledgerPageSize').value = '10';
+    });
+    await page.evaluate(() => loadOnlineBalanceLedger(1));
+    await page.waitForSelector('.online-ledger-table tbody tr');
+    assert.ok((await page.$eval('#onlineBalanceLedgerList', el => el.textContent)).includes('JF20261127001'));
+    assert.ok((await page.$eval('#onlineBalanceLedgerList', el => el.textContent)).includes('¥100.00 → ¥97.50'));
+    assert.ok((await page.$eval('#onlineBalanceLedgerList', el => el.textContent)).includes('<线上验收>'));
+    assert.equal(await page.$eval('#onlineBalanceLedgerList script', el => el.textContent).catch(() => null), null);
+    const ledgerQuery = await page.evaluate(() => ({ member: window.ledgerRequests[0].get('member'), type: window.ledgerRequests[0].get('type'), startAt: window.ledgerRequests[0].get('startAt'), endAt: window.ledgerRequests[0].get('endAt'), pageSize: window.ledgerRequests[0].get('pageSize') }));
+    assert.equal(ledgerQuery.member, '13800000001'); assert.equal(ledgerQuery.type, 'spend'); assert.equal(ledgerQuery.pageSize, '10');
+    assert.ok(ledgerQuery.startAt && ledgerQuery.endAt);
+    await page.evaluate(() => loadOnlineBalanceLedger(2));
+    await page.waitForFunction(() => window.ledgerRequests.length === 4 && document.getElementById('onlineBalanceLedgerList').textContent.includes('第 2/3 页'));
+    const exportResult = await page.evaluate(async () => {
+      const originalCreate = URL.createObjectURL; const originalClick = HTMLAnchorElement.prototype.click;
+      let exportedBlob; URL.createObjectURL = blob => { exportedBlob = blob; return originalCreate(blob); }; HTMLAnchorElement.prototype.click = function() {};
+      try { await exportOnlineBalanceLedger(); return { text: exportedBlob ? await exportedBlob.text() : '', auth: window.exportAuth, filters: Object.fromEntries(window.ledgerRequests[window.ledgerRequests.length - 1]) }; }
+      finally { URL.createObjectURL = originalCreate; HTMLAnchorElement.prototype.click = originalClick; }
+    });
+    assert.ok(exportResult.text.includes('online-user')); assert.equal(exportResult.auth, 'offline-verification-only');
+    assert.equal(exportResult.filters.member, ledgerQuery.member); assert.equal(exportResult.filters.type, ledgerQuery.type);
+    assert.equal(exportResult.filters.startAt, ledgerQuery.startAt); assert.equal(exportResult.filters.endAt, ledgerQuery.endAt); assert.equal(exportResult.filters.page, undefined);
+    await page.setViewport({ width: 390, height: 1000 });
+    const ledgerDimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, view: innerWidth }));
+    assert.ok(ledgerDimensions.scroll <= ledgerDimensions.view + 1, `Online ledger horizontal overflow: ${JSON.stringify(ledgerDimensions)}`);
+    await page.setViewport({ width: 1280, height: 1000 });
+    await page.evaluate(() => { window.fetch = window.originalLedgerFetch; });
+    await page.evaluate(phone => { window.fetch = window.originalFetch; switchTab('order'); document.getElementById('offlineCustomerQuery').value = phone; }, profilePhone);
+    await page.evaluate(() => searchOfflineCustomers());
+    assert.equal(await page.evaluate(() => offlineProfiles.length), 0);
+    assert.deepEqual(errors, []);
+    console.log('PASS: React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
+  } finally { if (browser.connected) await browser.close().catch(error => console.error('Browser cleanup:', error.message)); }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
