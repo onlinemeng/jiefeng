@@ -108,13 +108,153 @@ async function main() {
     assert.ok((await page.$eval('#onlineMemberDirectory', el => el.textContent)).includes('专项模拟查询失败'));
     await page.click('#onlineMemberDirectory button'); await page.waitForFunction(() => document.querySelector('#onlineMemberDirectory')?.textContent.includes('<线上目录验收>'));
     await page.evaluate(() => { window.fetch = window.directoryRealFetch; });
+    // 线上四个查询面板（React member-queries）用浏览器响应夹具验证受控输入、订单号解析、结果渲染、发放清空与失败态。
+    assert.equal(await page.$eval('#memberQueriesMount', el => el.nextElementSibling?.id), 'onlineMemberDirectoryCard');
+    assert.deepEqual(await page.$$eval('#memberQueriesMount > .member-two-column', rows => rows.map(row => [...row.children].map(card => card.id))), [['memberCard', ''], ['', '']]);
+    assert.equal(await page.$eval('#memberDays', el => el.value), '90');
+    assert.equal(await page.$eval('#memberResult', el => el.textContent), '');
+    assert.equal(await page.$eval('#storedResult', el => el.innerHTML), '');
+    assert.equal(await page.$eval('#pointsRecordsResult', el => el.innerHTML), '');
+    assert.equal(await page.$eval('#flowList', el => el.innerHTML), '');
+    await page.evaluate(() => {
+      window.mqRealFetch = window.fetch; window.mqCalls = []; window.mqErrorOnce = false; window.mqEmpty = false; window.mqIssued = 0;
+      const json = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
+      window.fetch = (url, options = {}) => {
+        const parsed = new URL(String(url)); const method = options.method || 'GET';
+        if (!/\/staff\/(orders\/JF-FIXTURE-GRANT|membership\/grant|marketing\/)/.test(parsed.pathname)) return window.mqRealFetch(url, options);
+        const body = options.body ? JSON.parse(options.body) : null;
+        window.mqCalls.push({ path: decodeURIComponent(parsed.pathname), search: parsed.search, method, body });
+        // 只让“结果接口”失败，模拟积分明细 / 流水 / 余额接口返回错误。
+        if (window.mqErrorOnce && /points-records|recharges|stored-overview/.test(parsed.pathname)) { window.mqErrorOnce = false; return json({ message: '专项模拟查询失败' }, 503); }
+        if (parsed.pathname.endsWith('/orders/JF-FIXTURE-GRANT')) return json({ userId: 'fixture-user' });
+        if (parsed.pathname.endsWith('/membership/grant')) return json({ freePickupUntil: '2027-03-01T00:00:00Z' });
+        if (parsed.pathname.endsWith('/stored-cards')) { window.mqIssued += 1; return json({ amountFen: body.amountFen }); }
+        if (parsed.pathname.endsWith('/stored-overview/fixture-user')) return json({ balanceFen: window.mqEmpty ? 0 : 25000, cardCount: window.mqEmpty ? 0 : 2 + window.mqIssued, cards: window.mqEmpty ? [] : [
+          { amountFen: 20000, balanceFen: 20000, status: 'active', note: '活动赠送', createdAt: '2026-11-01T08:00:00Z' },
+          { amountFen: 5000, balanceFen: 5000, status: 'expired', note: '', createdAt: '2026-11-10T08:00:00Z' }
+        ] });
+        if (parsed.pathname.endsWith('/points/fixture-user')) return json({ points: 321 });
+        if (parsed.pathname.endsWith('/points-records/fixture-user')) return json(window.mqEmpty ? [] : [
+          { createdAt: '2026-11-20T08:00:00Z', scene: 'order', remark: '订单完成', delta: 10, balanceAfter: 321, orderNo: 'JF-FIXTURE-ONLINE' },
+          { createdAt: '2026-11-21T09:30:00Z', scene: 'custom-scene', remark: '<b>安全</b>', delta: -5, balanceAfter: 311, orderNo: null }
+        ]);
+        if (parsed.pathname.endsWith('/recharges')) return json(window.mqEmpty ? [] : [
+          { createdAt: '2026-11-18T10:00:00Z', amountFen: 10000, bonusFen: 500, creditFen: 10500, status: 'paid', outTradeNo: 'WX-FIXTURE-1', remark: '' },
+          { createdAt: '2026-11-19T10:00:00Z', amountFen: 20000, bonusFen: 0, creditFen: 20000, status: 'pending', outTradeNo: 'WX-FIXTURE-2', remark: '待确认' }
+        ]);
+        return window.mqRealFetch(url, options);
+      };
+    });
+    const mqCalls = () => page.evaluate(() => window.mqCalls.splice(0));
+    const msg = () => page.$eval('#msg', el => el.textContent);
+    const STORED = '#memberQueriesMount > .member-two-column:nth-child(1) > .card:nth-child(2)';
+    const POINTS = '#memberQueriesMount > .member-two-column:nth-child(2) > .card:nth-child(1)';
+    const FLOW = '#memberQueriesMount > .member-two-column:nth-child(2) > .card:nth-child(2)';
+    // 受控输入回写经典脚本状态。
+    await page.type('#memberKey', 'JF-FIXTURE-GRANT'); await page.select('#memberDays', '180');
+    assert.deepEqual(await page.evaluate(() => [memberQueryView.memberKey, memberQueryView.memberDays]), ['JF-FIXTURE-GRANT', '180']);
+    await page.click('#memberCard .btn-primary');
+    await page.waitForFunction(() => document.querySelector('#memberResult')?.textContent.includes('有效期至 2027-03-01'));
+    assert.deepEqual(await mqCalls(), [
+      { path: '/api/staff/orders/JF-FIXTURE-GRANT', search: '', method: 'GET', body: null },
+      { path: '/api/staff/membership/grant', search: '', method: 'POST', body: { userId: 'fixture-user', days: 180 } }
+    ]);
+    assert.equal(await msg(), '会员开通成功');
+    await page.click('#memberKey'); await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control'); await page.keyboard.press('Backspace');
+    await page.waitForFunction(() => document.querySelector('#memberKey').value === '' && memberQueryView.memberKey === '');
+    await page.click('#memberCard .btn-primary');
+    assert.equal(await msg(), '请输入订单号或用户ID');
+    assert.deepEqual(await mqCalls(), []);
+    // 储值余额：余额 / 卡数 / 卡列表，失败时结果区清空。
+    await page.type('#storedKey', 'fixture-user');
+    await page.click(`${STORED} > .btn-primary`);
+    await page.waitForSelector('#storedResult .stored-balance');
+    assert.equal(await page.$eval('#storedResult .stored-balance', el => el.textContent), '余额 ¥250.00');
+    assert.equal(await page.$eval('#storedResult .coupon-meta', el => el.textContent), '有效储值卡 2 张 · 用户ID fixture-user');
+    assert.deepEqual(await page.$$eval('#storedResult .stored-cards .flow-row', rows => rows.map(row => [row.className, [...row.children].map(cell => cell.textContent), [...row.children].map(cell => cell.className)])), [
+      ['flow-row', ['面值 ¥200.00', '余额 ¥200.00', '有效', '活动赠送 · 2026-11-01'], ['f-amt', '', 'f-st paid', 'f-no']],
+      ['flow-row', ['面值 ¥50.00', '余额 ¥50.00', 'expired', ' · 2026-11-10'], ['f-amt', '', 'f-st failed', 'f-no']]
+    ]);
+    assert.deepEqual(await mqCalls(), [{ path: '/api/staff/marketing/stored-overview/fixture-user', search: '', method: 'GET', body: null }]);
+    // 发放：非法金额不发请求；成功后清空金额 / 备注并重查余额。
+    await page.type('#storedAmount', '0'); await page.click('#memberQueriesMount .btn-gold');
+    assert.equal(await msg(), '请输入有效的储值金额');
+    assert.deepEqual(await mqCalls(), []);
+    await page.$eval('#storedAmount', el => el.select()); await page.type('#storedAmount', '50');
+    await page.type('#storedNote', '门店活动登记');
+    await page.click('#memberQueriesMount .btn-gold');
+    await page.waitForFunction(() => document.querySelector('#storedResult')?.textContent.includes('有效储值卡 3 张'));
+    assert.equal(await page.$eval('#storedResult .stored-balance', el => el.textContent), '余额 ¥250.00');
+    assert.deepEqual(await mqCalls(), [
+      { path: '/api/staff/marketing/stored-cards', search: '', method: 'POST', body: { userId: 'fixture-user', amountFen: 5000, note: '门店活动登记' } },
+      { path: '/api/staff/marketing/stored-overview/fixture-user', search: '', method: 'GET', body: null }
+    ]);
+    assert.deepEqual(await page.evaluate(() => [document.querySelector('#storedAmount').value, document.querySelector('#storedNote').value]), ['', '']);
+    assert.equal(await msg(), '已发放 ¥50.00');
+    // 积分明细：头部、正负分颜色、场景回退、订单号与转义。
+    await page.type('#prUserKey', 'JF-FIXTURE-GRANT');
+    await page.click(`${POINTS} .member-search-row .btn-primary`);
+    await page.waitForSelector('#pointsRecordsResult .flow-row:nth-child(3)');
+    assert.equal(await page.$eval('#pointsRecordsResult .coupon-meta', el => el.textContent), '当前积分：321 分 · 用户ID fixture-user');
+    assert.deepEqual(await page.$$eval('#pointsRecordsResult .flow-row', rows => rows.map(row => [row.children[0].textContent, row.children[1].textContent, row.children[2].textContent, row.children[2].style.color, row.children[3].textContent, row.children[4]?.textContent || ''])), [
+      ['2026-11-20 08:00', '消费累计 · 订单完成', '+10', 'rgb(43, 138, 62)', '余 321', '订单 JF-FIXTURE-ONLINE'],
+      ['2026-11-21 09:30', 'custom-scene · <b>安全</b>', '-5', 'rgb(192, 57, 43)', '余 311', '']
+    ]);
+    assert.equal(await page.$('#pointsRecordsResult b'), null);
+    assert.deepEqual(await mqCalls(), [
+      { path: '/api/staff/orders/JF-FIXTURE-GRANT', search: '', method: 'GET', body: null },
+      { path: '/api/staff/marketing/points/fixture-user', search: '', method: 'GET', body: null },
+      { path: '/api/staff/marketing/points-records/fixture-user', search: '', method: 'GET', body: null }
+    ]);
+    // 储值流水：留空查全部；按用户 ID 筛选带 userId；赠送金只在 > 0 时显示。
+    await page.click(`${FLOW} .member-search-row .btn-primary`);
+    await page.waitForSelector('#flowList .flow-row:nth-child(2)');
+    assert.deepEqual(await page.$$eval('#flowList .flow-row', rows => rows.map(row => [...row.children].map(cell => `${cell.textContent}|${cell.className}`))), [
+      ['2026-11-18 10:00|', '实付 ¥100.00|f-amt', '赠 ¥5.00|', '入账 ¥105.00|', '已入账|f-st paid', 'WX-FIXTURE-1|f-no'],
+      ['2026-11-19 10:00|', '实付 ¥200.00|f-amt', '入账 ¥200.00|', '待支付|f-st pending', 'WX-FIXTURE-2 · 待确认|f-no']
+    ]);
+    assert.deepEqual(await mqCalls(), [{ path: '/api/staff/marketing/recharges', search: '', method: 'GET', body: null }]);
+    await page.type('#flowKey', 'fixture-user');
+    await page.click(`${FLOW} .member-search-row .btn-primary`);
+    await page.waitForFunction(() => window.mqCalls.length === 1);
+    assert.deepEqual(await mqCalls(), [{ path: '/api/staff/marketing/recharges', search: '?userId=fixture-user', method: 'GET', body: null }]);
+    // 空结果文案。
+    await page.evaluate(() => { window.mqEmpty = true; });
+    await page.click(`${POINTS} .member-search-row .btn-primary`);
+    await page.waitForFunction(() => document.querySelector('#pointsRecordsResult')?.textContent.includes('暂无积分明细'));
+    assert.equal(await page.$$eval('#pointsRecordsResult .flow-row', rows => rows.length), 0);
+    await page.click(`${FLOW} .member-search-row .btn-primary`);
+    await page.waitForFunction(() => document.querySelector('#flowList')?.textContent.includes('暂无储值流水'));
+    await page.click(`${STORED} > .btn-primary`);
+    await page.waitForFunction(() => document.querySelector('#storedResult')?.textContent.includes('暂无储值卡') && document.querySelector('#storedResult')?.textContent.includes('余额 ¥0.00'));
+    assert.equal(await page.$$eval('#storedResult .flow-row', rows => rows.length), 0);
+    await mqCalls();
+    // 失败态：结果区清空（视图为 null）并 toast，不残留旧结果。
+    for (const [target, selector, field] of [[`${POINTS} .member-search-row .btn-primary`, '#pointsRecordsResult', 'pointsResult'], [`${FLOW} .member-search-row .btn-primary`, '#flowList', 'flowResult'], [`${STORED} > .btn-primary`, '#storedResult', 'storedResult']]) {
+      await page.evaluate(() => { window.mqErrorOnce = true; });
+      await page.click(target);
+      await page.waitForFunction((selector, field) => memberQueryView[field] === null && document.querySelector('#msg')?.textContent === '专项模拟查询失败', {}, selector, field);
+      assert.equal(await page.$eval(selector, el => el.innerHTML), '');
+    }
+    assert.deepEqual(await mqCalls(), [
+      { path: '/api/staff/orders/JF-FIXTURE-GRANT', search: '', method: 'GET', body: null },
+      { path: '/api/staff/marketing/points/fixture-user', search: '', method: 'GET', body: null },
+      { path: '/api/staff/marketing/points-records/fixture-user', search: '', method: 'GET', body: null },
+      { path: '/api/staff/marketing/recharges', search: '?userId=fixture-user', method: 'GET', body: null },
+      { path: '/api/staff/marketing/stored-overview/fixture-user', search: '', method: 'GET', body: null }
+    ]);
+    // 受控输入在失败后仍保留；重复查询成功后恢复结果。
+    await page.click(`${STORED} > .btn-primary`);
+    await page.waitForSelector('#storedResult .stored-balance');
+    assert.equal(await page.$eval('#storedKey', el => el.value), 'fixture-user');
+    await page.evaluate(() => { window.fetch = window.mqRealFetch; window.mqEmpty = false; });
     for (const width of [1440, 390]) {
       await page.setViewport({ width, height: 1000 });
       const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, view: innerWidth }));
       assert.ok(dimensions.scroll <= dimensions.view + 1, `Horizontal overflow at ${width}: ${JSON.stringify(dimensions)}`);
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: member workspaces, profile create/detail/edit, address form validation/create/edit/default/delete, online directory fixture filtering/pagination/detail/escaping/retry, status filter, offline balance, rules, 1440px/390px responsive layout and no contact-request UI.');
+    console.log('PASS: member workspaces, profile create/detail/edit, address form validation/create/edit/default/delete, online directory fixture filtering/pagination/detail/escaping/retry, online query panels (membership grant, stored balance/issue, points records, recharge flows, empty/failure states, controlled inputs), status filter, offline balance, rules, 1440px/390px responsive layout and no contact-request UI.');
   } finally { await browser.close(); }
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

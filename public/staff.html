@@ -674,28 +674,7 @@
     <section class="member-boundary-note"><strong>身份边界</strong><span>微信 User 与线下 CustomerProfile 分别管理。手机号相同不构成身份关联，不自动迁移余额、积分、等级或历史订单。</span></section>
     <div class="member-workspace" id="memberWorkspaceOnline">
     <div class="member-domain-intro"><span class="member-domain-icon">线</span><div><h3>线上会员运营</h3><p>以已登录的小程序用户为准。可按用户 ID 或线上订单号定位，管理会员资格、积分及线上储值。</p></div><span class="member-state-tag">微信 User</span></div>
-    <div class="member-two-column">
-    <div class="card" id="memberCard">
-      <div class="member-card-title"><div><span class="member-eyebrow">MEMBERSHIP</span><h3>会员资格</h3></div><span class="member-domain-label">线上</span></div>
-      <p class="member-field-note">定位方式：用户 ID / 线上订单号（JF 开头）</p>
-      <label for="memberKey">会员标识</label>
-      <input id="memberKey" type="text" placeholder="输入用户 ID 或线上订单号" autocomplete="off">
-      <div class="member-inline-fields"><div><label for="memberDays">开通 / 续期时长</label><select id="memberDays"><option value="30">30 天</option><option value="90" selected>90 天</option><option value="180">180 天</option><option value="365">365 天</option></select></div><button class="btn-primary" onclick="grantMember()">开通 / 续期</button></div>
-      <p class="member-field-note">有效期按天累加。等级由线上消费、储值及门店设置按规则计算。</p>
-      <div id="memberResult" class="coupon-meta" aria-live="polite"></div>
-    </div>
-    <div class="card">
-      <div class="member-card-title"><div><span class="member-eyebrow">STORED VALUE</span><h3>线上会员储值</h3></div><span class="member-domain-label">线上</span></div>
-      <label for="storedKey">会员标识</label><input id="storedKey" type="text" placeholder="用户 ID 或线上订单号" autocomplete="off">
-      <button class="btn-primary" onclick="queryStored()">查询余额与储值卡</button>
-      <div id="storedResult"></div>
-      <div class="member-operation-divider"><label>线下收款 / 活动赠送登记</label><p class="member-field-note">仅用于已确认的业务事实，不能用于线下会员档案充值。</p><div class="member-inline-fields"><input id="storedAmount" type="number" min="1" step="0.01" placeholder="金额（元）" autocomplete="off"><input id="storedNote" type="text" placeholder="备注（选填）" maxlength="50" autocomplete="off"><button class="btn-gold" onclick="issueStored()">发放</button></div></div>
-    </div>
-    </div>
-    <div class="member-two-column">
-      <div class="card"><div class="member-card-title"><h3>积分明细</h3><span class="member-domain-label">线上</span></div><p class="member-field-note">查看积分变动、来源及关联线上订单。</p><div class="member-search-row"><input id="prUserKey" type="text" placeholder="用户 ID 或线上订单号" autocomplete="off"><button class="btn-primary" onclick="queryPointsRecords()">查询明细</button></div><div id="pointsRecordsResult"></div></div>
-      <div class="card"><div class="member-card-title"><h3>储值流水</h3><span class="member-domain-label">线上</span></div><p class="member-field-note">按用户 ID 筛选；留空查询全部线上储值记录。</p><div class="member-search-row"><input id="flowKey" type="text" placeholder="用户 ID（留空查全部）" autocomplete="off"><button class="btn-primary" onclick="loadRechargeFlows()">查询流水</button></div><div id="flowList"></div></div>
-    </div>
+    <div id="memberQueriesMount"></div>
     <div class="card" id="onlineMemberDirectoryCard">
       <div class="member-card-title"><div><span class="member-eyebrow">ONLINE DIRECTORY</span><h3>线上会员目录与详情</h3></div><span class="member-domain-label">仅 User</span></div>
       <div class="member-filter-bar">
@@ -950,6 +929,7 @@
 <script type="module" src="staff-components/order-queue.js"></script>
 <script type="module" src="staff-components/order-toolbar.js"></script>
 <script type="module" src="staff-components/offline-order-form.js"></script>
+<script type="module" src="staff-components/member-queries.js"></script>
 <script type="module" src="staff-components/stats-report.js"></script>
 <script type="module" src="staff-components/garment-queue.js"></script>
 <script type="module" src="staff-components/order-detail.js"></script>
@@ -2530,12 +2510,26 @@ async function resolveUserId(key) {
   return key;
 }
 
+/** 线上四个查询面板（会员资格 / 储值 / 积分明细 / 储值流水）由 React（staff-ui/member-queries.jsx）渲染。
+ * 输入为受控控件，结果为视图状态；请求与校验仍在这里。null 表示尚未查询或查询失败（原实现会清空结果区）。 */
+let memberQueryView = {
+  memberKey: '', memberDays: '90', memberResult: '',
+  storedKey: '', storedResult: null, storedAmount: '', storedNote: '',
+  prUserKey: '', pointsResult: null,
+  flowKey: '', flowResult: null,
+};
+function publishMemberQuery(patch = {}) {
+  memberQueryView = { ...memberQueryView, ...patch };
+  window.dispatchEvent(new CustomEvent('jf:member-queries', { detail: memberQueryView }));
+}
+function updateMemberQueryField(id, value) { publishMemberQuery({ [id]: value }); }
+
 async function grantMember() {
-  const key = document.getElementById('memberKey').value.trim();
+  const key = memberQueryView.memberKey.trim();
   if (!key) return toast('请输入订单号或用户ID', false);
   try {
     const uid = await resolveUserId(key);
-    const days = Number(document.getElementById('memberDays').value);
+    const days = Number(memberQueryView.memberDays);
     const res = await fetch(`${API}/staff/membership/grant`, {
       method: 'POST',
       headers: { ...headers(), 'Content-Type': 'application/json' },
@@ -2543,8 +2537,7 @@ async function grantMember() {
     });
     const data = await res.json();
     if (!res.ok) return toast(Array.isArray(data.message) ? data.message[0] : (data.message || '开通失败'), false);
-    document.getElementById('memberResult').textContent =
-      `已开通 / 续期成功，有效期至 ${(data.freePickupUntil || '').slice(0, 10)}`;
+    publishMemberQuery({ memberResult: `已开通 / 续期成功，有效期至 ${(data.freePickupUntil || '').slice(0, 10)}` });
     toast('会员开通成功', true);
   } catch (e) {
     toast(e.message || '网络异常', false);
@@ -2953,9 +2946,8 @@ async function savePointsRule() {
 
 /** 查询用户积分明细（时间/来源/变动值/关联订单/变动后积分） */
 async function queryPointsRecords() {
-  const key = document.getElementById('prUserKey').value.trim();
+  const key = memberQueryView.prUserKey.trim();
   if (!key) return toast('请输入订单号或用户ID', false);
-  const box = document.getElementById('pointsRecordsResult');
   try {
     const uid = await resolveUserId(key);
     const [ovRes, recRes] = await Promise.all([
@@ -2965,22 +2957,9 @@ async function queryPointsRecords() {
     const ov = await ovRes.json();
     const rows = await recRes.json();
     if (!recRes.ok) throw new Error(rows.message || '查询失败');
-    const head = `<div class="coupon-meta" style="margin-top:10px">当前积分：${ov.points ?? '--'} 分 · 用户ID ${uid}</div>`;
-    if (!rows.length) {
-      box.innerHTML = head + '<div class="coupon-meta" style="margin-top:6px">暂无积分明细</div>';
-      return;
-    }
-    box.innerHTML = head + rows.map(r =>
-      `<div class="flow-row">` +
-      `<span>${String(r.createdAt).slice(0, 16).replace('T', ' ')}</span>` +
-      `<span>${PR_SCENE[r.scene] || r.scene}${r.remark ? ' · ' + r.remark : ''}</span>` +
-      `<span class="f-amt" style="color:${r.delta > 0 ? '#2B8A3E' : '#C0392B'}">${r.delta > 0 ? '+' : ''}${r.delta}</span>` +
-      `<span>余 ${r.balanceAfter}</span>` +
-      (r.orderNo ? `<span class="f-no">订单 ${r.orderNo}</span>` : '') +
-      `</div>`
-    ).join('');
+    publishMemberQuery({ pointsResult: { uid, points: ov.points ?? null, rows } });
   } catch (e) {
-    box.innerHTML = '';
+    publishMemberQuery({ pointsResult: null });
     toast(e.message || '查询失败', false);
   }
 }
@@ -2990,39 +2969,29 @@ const FLOW_STATUS = { pending: '待支付', paid: '已入账', failed: '已关�
 
 /** 查询会员储值余额与卡列表（口径与小程序一致：active 卡余额求和） */
 async function queryStored() {
-  const key = document.getElementById('storedKey').value.trim();
+  const key = memberQueryView.storedKey.trim();
   if (!key) return toast('请输入订单号或用户ID', false);
-  const box = document.getElementById('storedResult');
   try {
     const uid = await resolveUserId(key);
     const res = await fetch(`${API}/staff/marketing/stored-overview/${encodeURIComponent(uid)}`, { headers: headers() });
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || '查询失败');
-    const cards = (data.cards || []).map(c =>
-      `<div class="flow-row"><span class="f-amt">面值 ¥${(c.amountFen / 100).toFixed(2)}</span>` +
-      `<span>余额 ¥${(c.balanceFen / 100).toFixed(2)}</span>` +
-      `<span class="f-st ${c.status === 'active' ? 'paid' : 'failed'}">${c.status === 'active' ? '有效' : c.status}</span>` +
-      `<span class="f-no">${c.note || ''} · ${String(c.createdAt).slice(0, 10)}</span></div>`
-    ).join('');
-    box.innerHTML =
-      `<div class="stored-balance">余额 ¥${((data.balanceFen || 0) / 100).toFixed(2)}</div>` +
-      `<div class="coupon-meta">有效储值卡 ${data.cardCount || 0} 张 · 用户ID ${uid}</div>` +
-      (cards ? `<div class="stored-cards">${cards}</div>` : '<div class="coupon-meta" style="margin-top:8px">暂无储值卡</div>');
+    publishMemberQuery({ storedResult: { uid, balanceFen: data.balanceFen || 0, cardCount: data.cardCount || 0, cards: data.cards || [] } });
   } catch (e) {
-    box.innerHTML = '';
+    publishMemberQuery({ storedResult: null });
     toast(e.message || '查询失败', false);
   }
 }
 
 /** 发放储值卡（线下收款/活动赠送；服务端要求金额 > 0） */
 async function issueStored() {
-  const key = document.getElementById('storedKey').value.trim();
+  const key = memberQueryView.storedKey.trim();
   if (!key) return toast('请先在上方输入订单号或用户ID', false);
-  const yuan = Number(document.getElementById('storedAmount').value);
+  const yuan = Number(memberQueryView.storedAmount);
   if (!Number.isFinite(yuan) || yuan <= 0) return toast('请输入有效的储值金额', false);
   const amountFen = Math.round(yuan * 100);
   if (amountFen <= 0) return toast('储值金额必须大于 0', false);
-  const note = document.getElementById('storedNote').value.trim();
+  const note = memberQueryView.storedNote.trim();
   if (!confirm(`确认为该会员发放 ¥${(amountFen / 100).toFixed(2)} 储值卡？`)) return;
   try {
     const uid = await resolveUserId(key);
@@ -3034,8 +3003,7 @@ async function issueStored() {
     const data = await res.json();
     if (!res.ok) return toast(Array.isArray(data.message) ? data.message[0] : (data.message || '发放失败'), false);
     toast(`已发放 ¥${(data.amountFen / 100).toFixed(2)}`, true);
-    document.getElementById('storedAmount').value = '';
-    document.getElementById('storedNote').value = '';
+    publishMemberQuery({ storedAmount: '', storedNote: '' });
     queryStored();
   } catch (e) {
     toast(e.message || '发放失败', false);
@@ -3044,30 +3012,16 @@ async function issueStored() {
 
 /** 储值流水（全部或按用户过滤，最近 200 条） */
 async function loadRechargeFlows() {
-  const key = document.getElementById('flowKey').value.trim();
-  const box = document.getElementById('flowList');
+  const key = memberQueryView.flowKey.trim();
   try {
     let url = `${API}/staff/marketing/recharges`;
     if (key) url += `?userId=${encodeURIComponent(await resolveUserId(key))}`;
     const res = await fetch(url, { headers: headers() });
     const rows = await res.json();
     if (!res.ok) throw new Error(rows.message || '查询失败');
-    if (!rows.length) {
-      box.innerHTML = '<div class="coupon-meta" style="margin-top:10px">暂无储值流水</div>';
-      return;
-    }
-    box.innerHTML = rows.map(r =>
-      `<div class="flow-row">` +
-      `<span>${String(r.createdAt).slice(0, 16).replace('T', ' ')}</span>` +
-      `<span class="f-amt">实付 ¥${(r.amountFen / 100).toFixed(2)}</span>` +
-      (r.bonusFen > 0 ? `<span>赠 ¥${(r.bonusFen / 100).toFixed(2)}</span>` : '') +
-      `<span>入账 ¥${(r.creditFen / 100).toFixed(2)}</span>` +
-      `<span class="f-st ${r.status}">${FLOW_STATUS[r.status] || r.status}</span>` +
-      `<span class="f-no">${r.outTradeNo}${r.remark ? ' · ' + r.remark : ''}</span>` +
-      `</div>`
-    ).join('');
+    publishMemberQuery({ flowResult: { rows } });
   } catch (e) {
-    box.innerHTML = '';
+    publishMemberQuery({ flowResult: null });
     toast(e.message || '查询失败', false);
   }
 }
