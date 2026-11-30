@@ -984,6 +984,7 @@
 <script type="module" src="staff-components/order-detail.js"></script>
 <script type="module" src="staff-components/garment-list.js"></script>
 <script type="module" src="staff-components/exception-panel.js"></script>
+<script type="module" src="staff-components/garment-form.js"></script>
 <script>
 const API = location.origin + '/api';
 let currentCode = '';
@@ -1220,7 +1221,7 @@ async function loadOrder(noOrId) {
     if (isOfflineOrder && data.payStatus === 'unpaid' && data.status === 'pending_pay' && data.customerProfileId) loadStaffOrderBalance(data.id);
     if (requestId !== orderDetailRequestId) return;
     showOrderDetail();
-    document.getElementById('gForm').innerHTML = '';
+    clearGarmentForm(data.id);
     if (!isGroupOrder) loadGarments(data.id);
   } catch (e) {
     if (requestId === orderDetailRequestId) toast('网络异常', false);
@@ -1344,14 +1345,41 @@ function printGarmentLabels(garments) {
 }
 
 function garmentDraftKey(orderId) { return GARMENT_DRAFT_PREFIX + orderId; }
+/** 建档录入表单的视图状态，供 React（staff-ui/garment-form.jsx）渲染；rows 同时是草稿持久化与提交的数据来源。 */
+let garmentFormView = { orderId: null, saving: false, rows: [] };
+function publishGarmentForm(view = garmentFormView) {
+  garmentFormView = view;
+  window.dispatchEvent(new CustomEvent('jf:garment-form', { detail: view }));
+}
+function clearGarmentForm(orderId = null) {
+  publishGarmentForm({ orderId, saving: false, rows: [] });
+}
+function garmentRowIndex(requestKey) { return garmentFormView.rows.findIndex(row => row.requestKey === requestKey); }
+/** 更新单行后重新发布；返回更新后的行，行已被移除时返回 null。 */
+function patchGarmentRow(requestKey, patch) {
+  const index = garmentRowIndex(requestKey);
+  if (index < 0) return null;
+  const rows = garmentFormView.rows.slice();
+  rows[index] = { ...rows[index], ...patch };
+  publishGarmentForm({ ...garmentFormView, rows });
+  return rows[index];
+}
+const photoSummaryText = count => `已上传 ${count}/3 张 · 点击缩略图查看`;
+function newGarmentFormRow(draft) {
+  const photoUrls = Array.isArray(draft?.photoUrls) ? draft.photoUrls.slice(0, 3) : [];
+  return {
+    // 建档编号在草稿恢复时沿用，保证同一次录入重试只落一条建档记录。
+    requestKey: draft?.requestKey || (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `g-${Date.now()}-${Math.random().toString(36).slice(2)}`),
+    category: draft?.category && G_CATEGORIES.includes(draft.category) ? draft.category : G_CATEGORIES[0],
+    desc: String(draft?.desc || '').slice(0, 200),
+    photoUrls, uploading: 0, uploadError: false,
+    uploadText: photoSummaryText(photoUrls.length),
+    rowState: '草稿 · 仅本次订单',
+  };
+}
 function persistGarmentDrafts() {
-  if (!currentOrder || document.getElementById('gForm').dataset.saving === 'true') return;
-  const drafts = [...document.querySelectorAll('#gForm .g-row')].map(row => ({
-    requestKey: row._requestKey,
-    category: row.querySelector('.g-cat').value,
-    desc: row.querySelector('.g-desc').value,
-    photoUrls: row._photoUrls || [],
-  }));
+  if (!currentOrder || garmentFormView.orderId !== currentOrder.id || garmentFormView.saving) return;
+  const drafts = garmentFormView.rows.map(row => ({ requestKey: row.requestKey, category: row.category, desc: row.desc, photoUrls: row.photoUrls }));
   const key = garmentDraftKey(currentOrder.id);
   try {
     if (drafts.length) localStorage.setItem(key, JSON.stringify(drafts));
@@ -1359,44 +1387,40 @@ function persistGarmentDrafts() {
   } catch (e) { /* 浏览器禁用本地存储时仍允许本次会话建档。 */ }
 }
 function restoreGarmentDrafts(orderId) {
-  const form = document.getElementById('gForm');
-  if (form.children.length || form.dataset.saving === 'true') return;
+  if (garmentFormView.rows.length || garmentFormView.saving) return;
   let drafts;
   try { drafts = JSON.parse(localStorage.getItem(garmentDraftKey(orderId)) || '[]'); } catch (e) { drafts = []; }
   if (!Array.isArray(drafts)) return;
-  drafts.slice(0, 50).forEach(draft => addGarmentRow(draft, true));
-  if (drafts.length) showGHint(`已恢复本单 ${form.children.length} 件未提交草稿，原建档编号已保留。`);
+  const rows = drafts.slice(0, 50).map(newGarmentFormRow);
+  if (!rows.length) return;
+  publishGarmentForm({ ...garmentFormView, orderId, rows });
+  showGHint(`已恢复本单 ${rows.length} 件未提交草稿，原建档编号已保留。`);
 }
-function removeGarmentRow(button) {
-  button.closest('.g-row').remove(); renumberGarmentRows(); persistGarmentDrafts();
+function removeGarmentRow(requestKey) {
+  publishGarmentForm({ ...garmentFormView, rows: garmentFormView.rows.filter(row => row.requestKey !== requestKey) });
+  persistGarmentDrafts();
 }
 function addGarmentRow(draft = null, restoring = false) {
-  const form = document.getElementById('gForm');
-  if (form.dataset.saving === 'true' || form.children.length >= 50) return;
-  const row = document.createElement('div');
-  row.className = 'g-row';
-  row._photoUrls = Array.isArray(draft?.photoUrls) ? draft.photoUrls.slice(0, 3) : [];
-  row._uploading = 0;
-  row._requestKey = draft?.requestKey || (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `g-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  row.innerHTML =
-    `<div class="g-row-step"><b class="g-step-number">${form.children.length + 1}</b><span>单件档案</span><span class="g-row-state">草稿 · 仅本次订单</span><button type="button" class="mini-btn warn" onclick="removeGarmentRow(this)">移除</button></div>` +
-    `<div class="g-row-top">` +
-      `<label class="g-field"><span>衣物品类</span><select class="g-cat" onchange="persistGarmentDrafts()">${G_CATEGORIES.map(c => `<option value="${c}">${c}</option>`).join('')}</select></label>` +
-    `</div>` +
-    `<label class="g-field g-desc-field"><span>特征备注 <small>颜色、品牌、污渍或特殊要求</small></span><input class="g-desc" type="text" placeholder="例如：深蓝色，右袖口有油渍" maxlength="200" oninput="persistGarmentDrafts()"></label>` +
-    `<div class="g-row-photos"><div class="g-photo-heading"><b>衣物照片</b><span class="g-upload-state">建议拍摄正面与问题部位 · 最多 3 张</span></div>` +
-      `<label class="mini-btn g-photo-btn">拍照 / 选择照片<input type="file" accept="image/*" capture="environment" hidden onchange="uploadGarmentPhoto(this)"></label>` +
-      `<div class="g-thumbs"></div>` +
-    `</div>`;
-  form.appendChild(row);
-  if (draft?.category && G_CATEGORIES.includes(draft.category)) row.querySelector('.g-cat').value = draft.category;
-  row.querySelector('.g-desc').value = String(draft?.desc || '').slice(0, 200);
-  renderPhotoThumbs(row);
-  renumberGarmentRows();
+  if (garmentFormView.saving || garmentFormView.rows.length >= 50) return;
+  publishGarmentForm({ ...garmentFormView, rows: [...garmentFormView.rows, newGarmentFormRow(draft)] });
   hideGHint();
   if (!restoring) persistGarmentDrafts();
 }
-
+/** 受控输入回写：品类或备注变化后立即持久化草稿。 */
+function updateGarmentRow(requestKey, patch) {
+  if (garmentFormView.saving) return;
+  patchGarmentRow(requestKey, patch);
+  persistGarmentDrafts();
+}
+function removeGarmentPhoto(requestKey, index) {
+  const row = garmentFormView.rows[garmentRowIndex(requestKey)];
+  if (!row) return;
+  const photoUrls = row.photoUrls.slice();
+  photoUrls.splice(index, 1);
+  // 上传中或上一次失败时保留进行中/失败文案，与原实现一致。
+  patchGarmentRow(requestKey, { photoUrls, uploadText: row.uploading || row.uploadError ? row.uploadText : photoSummaryText(photoUrls.length) });
+  persistGarmentDrafts();
+}
 /** 建档区行内错误提示（页面滚到建档区时全局 toast 看不见，这里就地提示） */
 function showGHint(text) {
   const h = document.getElementById('gHint');
@@ -1407,86 +1431,57 @@ function hideGHint() {
   document.getElementById('gHint').style.display = 'none';
 }
 
-function renumberGarmentRows() {
-  document.querySelectorAll('#gForm .g-row').forEach((row, index) => {
-    row.querySelector('.g-step-number').textContent = String(index + 1);
-  });
-}
-
 /** 收衣照片逐张上传；明确进度/失败，用户可重新选择重试，成功照片只在服务端确认后计入 */
-async function uploadGarmentPhoto(input) {
-  const row = input.closest('.g-row');
+async function uploadGarmentPhoto(requestKey, input) {
   const files = [...(input.files || [])];
   if (!files.length) return;
   const failed = [];
   for (const file of files) {
-    if (row._photoUrls.length >= 3) { failed.push(`${file.name}：每件最多 3 张`); break; }
-    row._uploading++;
-    const state = row.querySelector('.g-upload-state');
-    state.textContent = `正在上传 ${row._uploading}/${files.length} · ${file.name}`;
-    row.classList.add('is-uploading');
+    let row = garmentFormView.rows[garmentRowIndex(requestKey)];
+    if (!row) break;
+    if (row.photoUrls.length >= 3) { failed.push(`${file.name}：每件最多 3 张`); break; }
+    row = patchGarmentRow(requestKey, { uploading: row.uploading + 1, uploadText: `正在上传 ${row.uploading + 1}/${files.length} · ${file.name}` });
     try {
       const fd = new FormData(); fd.append('file', file);
       const res = await fetch(`${API}/staff/uploads`, { method: 'POST', headers: headers(), body: fd });
       const data = await res.json();
       if (!res.ok || !data.url) throw new Error(data.message || '上传失败');
-      row._photoUrls.push(data.url);
-      renderPhotoThumbs(row);
-      state.textContent = `上传成功 · ${row._photoUrls.length}/3 张`;
-      row.querySelector('.g-row-state').textContent = '照片已上传 · 待提交建档';
+      row = patchGarmentRow(requestKey, { photoUrls: [...row.photoUrls, data.url], uploadText: `上传成功 · ${row.photoUrls.length + 1}/3 张`, rowState: '照片已上传 · 待提交建档' });
+      persistGarmentDrafts();
     } catch (e) {
       failed.push(`${file.name}：${e.message || '上传失败'}`);
-      state.textContent = `上传失败：${e.message || '请重新选择照片重试'}`;
-      state.classList.add('is-error');
+      patchGarmentRow(requestKey, { uploadText: `上传失败：${e.message || '请重新选择照片重试'}`, uploadError: true });
       showGHint(`照片未上传成功，不会计入档案。请重新选择照片重试。${e.message ? ' ' + e.message : ''}`);
     } finally {
-      row._uploading--;
-      row.classList.toggle('is-uploading', row._uploading > 0);
+      const current = garmentFormView.rows[garmentRowIndex(requestKey)];
+      if (current) patchGarmentRow(requestKey, { uploading: current.uploading - 1 });
     }
   }
   input.value = '';
   if (failed.length) toast(failed.join('；'), false);
 }
-
-function renderPhotoThumbs(row) {
-  const box = row.querySelector('.g-thumbs');
-  box.innerHTML = '';
-  row._photoUrls.forEach((u, i) => {
-    const wrap = document.createElement('div'); wrap.className = 'g-thumb-wrap';
-    const img = document.createElement('img'); img.src = u; img.className = 'g-thumb'; img.alt = '已上传衣物照片';
-    img.onclick = () => window.open(u, '_blank', 'noopener');
-    const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'g-thumb-remove'; remove.textContent = '删除';
-    remove.onclick = () => { row._photoUrls.splice(i, 1); renderPhotoThumbs(row); };
-    wrap.append(img, remove); box.appendChild(wrap);
-  });
-  const state = row.querySelector('.g-upload-state');
-  if (!row._uploading && !state.classList.contains('is-error')) state.textContent = `已上传 ${row._photoUrls.length}/3 张 · 点击缩略图查看`;
-  persistGarmentDrafts();
-}
-
 async function submitGarments() {
   if (!currentOrder) return;
-  const form = document.getElementById('gForm');
-  if (form.dataset.saving === 'true') return;
-  const rows = [...form.querySelectorAll('.g-row')];
+  if (garmentFormView.saving) return;
+  const rows = garmentFormView.rows;
   if (!rows.length) {
     toast('请先点击「＋ 添加一件」', false);
     showGHint('请先点击「＋ 添加一件」添加衣物，再提交建档');
     return;
   }
-  if (rows.some(r => r._uploading > 0)) { showGHint('请等待当前照片上传完成后再提交。'); return; }
-  if (rows.some(r => r.querySelector('.g-cat').value.trim().length === 0)) { showGHint('请为每件衣物选择品类。'); return; }
+  if (rows.some(r => r.uploading > 0)) { showGHint('请等待当前照片上传完成后再提交。'); return; }
+  if (rows.some(r => r.category.trim().length === 0)) { showGHint('请为每件衣物选择品类。'); return; }
   const orderId = currentOrder.id;
   const items = rows.map(r => ({
-    requestKey: r._requestKey,
-    category: r.querySelector('.g-cat').value,
-    desc: r.querySelector('.g-desc').value.trim() || undefined,
-    photoUrls: (r._photoUrls && r._photoUrls.length) ? r._photoUrls : undefined
+    requestKey: r.requestKey,
+    category: r.category,
+    desc: r.desc.trim() || undefined,
+    photoUrls: (r.photoUrls && r.photoUrls.length) ? r.photoUrls : undefined
   }));
   const expectedGarmentCount = currentOrderGarments.length + items.length;
   const button = document.getElementById('gSubmitBtn');
-  form.dataset.saving = 'true';
-  form.querySelectorAll('button,input,select').forEach(control => { control.disabled = true; });
+  // saving 交给 React 禁用表单内全部控件；外层的提交按钮仍由这里控制。
+  publishGarmentForm({ ...garmentFormView, saving: true });
   button.disabled = true; button.textContent = '正在保存…';
   try {
     const res = await fetch(`${API}/staff/orders/${orderId}/garments`, {
@@ -1503,20 +1498,16 @@ async function submitGarments() {
     hideGHint();
     toast(`已建档 ${data.length} 件`, true);
     try { localStorage.removeItem(garmentDraftKey(orderId)); } catch (e) {}
-    form.innerHTML = '';
+    publishGarmentForm({ orderId: garmentFormView.orderId, saving: true, rows: [] });
     await loadGarments(orderId);
   } catch (e) {
     toast(e.message || '网络异常', false);
     showGHint(`${e.message || '网络异常'}；当前草稿与原建档编号仍保留，可核对后重试。`);
   } finally {
-    if (currentOrder?.id === orderId) {
-      form.dataset.saving = 'false';
-      form.querySelectorAll('button,input,select').forEach(control => { control.disabled = false; });
-    }
+    if (currentOrder?.id === orderId) publishGarmentForm({ ...garmentFormView, saving: false });
     button.disabled = false; button.textContent = '提交建档';
   }
 }
-
 async function updateGarmentPhotos(garment, input) {
   const files = [...(input.files || [])];
   if (!files.length) return;

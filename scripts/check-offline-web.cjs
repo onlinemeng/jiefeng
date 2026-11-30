@@ -1,6 +1,8 @@
 // 浏览器验收：仅允许回环地址，使用 check-offline-orders.cjs --serve 创建的隔离数据。
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
 const puppeteer = require(require.resolve('puppeteer-core', { paths: [path.resolve(__dirname, '..'), 'C:/Users/Admin/.workbuddy/binaries/node/workspace'] }));
 const target = new URL(process.argv[2] || '');
 assert.ok(['127.0.0.1', 'localhost'].includes(target.hostname), 'Only a local isolated server is allowed');
@@ -102,12 +104,59 @@ async function main() {
     // 点击 React 渲染的推进按钮：桥接必须把 status/statusText 原样传给经典脚本 advanceOrder。
     await page.click('#oActions button.btn-gold');
     await page.waitForFunction(() => currentOrder && currentOrder.status === 'received');
+    // React 建档录入表单：行由视图状态渲染；受控输入经真实键入回写并即时持久化草稿（不再直接改 DOM 值）。
+    await page.evaluate(() => addGarmentRow());
+    await page.waitForSelector('#gForm .g-row .g-desc');
+    assert.equal(await page.$eval('#gForm .g-row .g-step-number', el => el.textContent), '1');
+    await page.type('#gForm .g-desc', '深蓝色 <验收>');
+    assert.equal(await page.evaluate(() => garmentFormView.rows[0].desc), '深蓝色 <验收>');
+    await page.select('#gForm .g-cat', '裤装');
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem(garmentDraftKey(currentOrder.id)))[0].category), '裤装');
+    await page.select('#gForm .g-cat', '外套');
+    // 增删行：编号随行数重排，已有行的键与内容不变。
+    await page.evaluate(() => addGarmentRow());
+    await page.waitForFunction(() => document.querySelectorAll('#gForm .g-row').length === 2);
+    assert.deepEqual(await page.$$eval('#gForm .g-step-number', els => els.map(el => el.textContent)), ['1', '2']);
+    await page.evaluate(() => removeGarmentRow(garmentFormView.rows[1].requestKey));
+    await page.waitForFunction(() => document.querySelectorAll('#gForm .g-row').length === 1);
+    assert.equal(await page.evaluate(() => garmentFormView.rows[0].desc), '深蓝色 <验收>');
+    // 50 行上限：超出部分不再新增。
+    await page.evaluate(() => { for (let i = 0; i < 60; i++) addGarmentRow(); });
+    await page.waitForFunction(() => garmentFormView.rows.length === 50);
+    await page.evaluate(() => addGarmentRow());
+    assert.equal(await page.evaluate(() => garmentFormView.rows.length), 50);
+    await page.evaluate(() => { garmentFormView.rows.slice(1).forEach(row => removeGarmentRow(row.requestKey)); });
+    assert.equal(await page.evaluate(() => garmentFormView.rows.length), 1);
+    assert.equal(await page.evaluate(() => garmentFormView.rows[0].desc), '深蓝色 <验收>');
+    // 照片上传：失败不计入档案并就地提示；成功后写入草稿；删除缩略图同步草稿。上传接口用夹具替代。
+    const photoPath = path.join(os.tmpdir(), `jf-garment-photo-${process.pid}.png`);
+    fs.writeFileSync(photoPath, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
+    const uploadPhoto = async () => { const input = await page.$('#gForm .g-row .g-photo-btn input'); await input.uploadFile(photoPath); };
+    const draftRow = () => page.evaluate(() => JSON.parse(localStorage.getItem(garmentDraftKey(currentOrder.id)))[0]);
     await page.evaluate(() => {
-      addGarmentRow();
-      document.querySelector('#gForm .g-desc').value = '深蓝色 <验收>';
-      persistGarmentDrafts();
+      window.uploadFetch = window.fetch;
+      window.uploadOk = false;
+      window.fetch = (url, options) => {
+        if (!String(url).includes('/staff/uploads')) return window.uploadFetch(url, options);
+        return Promise.resolve(new Response(JSON.stringify(window.uploadOk ? { url: 'https://example.invalid/garment-1.jpg' } : { message: '存储暂不可用' }), { status: window.uploadOk ? 200 : 503, headers: { 'Content-Type': 'application/json' } }));
+      };
     });
-    const garmentDraft = await page.evaluate(() => JSON.parse(localStorage.getItem(garmentDraftKey(currentOrder.id)))[0]);
+    await uploadPhoto();
+    await page.waitForFunction(() => document.querySelector('#gForm .g-upload-state')?.textContent === '上传失败：存储暂不可用');
+    assert.equal(await page.$eval('#gForm .g-upload-state', el => el.classList.contains('is-error')), true);
+    assert.ok((await page.$eval('#gHint', el => el.textContent)).includes('照片未上传成功'));
+    assert.deepEqual((await draftRow()).photoUrls, []);
+    await page.evaluate(() => { window.uploadOk = true; });
+    await uploadPhoto();
+    await page.waitForFunction(() => document.querySelector('#gForm .g-upload-state')?.textContent === '上传成功 · 1/3 张');
+    assert.equal(await page.$eval('#gForm .g-row-state', el => el.textContent), '照片已上传 · 待提交建档');
+    assert.equal(await page.$$eval('#gForm .g-thumbs .g-thumb-wrap', els => els.length), 1);
+    assert.deepEqual((await draftRow()).photoUrls, ['https://example.invalid/garment-1.jpg']);
+    await page.click('#gForm .g-thumb-remove');
+    await page.waitForFunction(() => document.querySelectorAll('#gForm .g-thumbs .g-thumb-wrap').length === 0);
+    assert.deepEqual((await draftRow()).photoUrls, []);
+    await page.evaluate(() => { window.fetch = window.uploadFetch; });
+    const garmentDraft = await draftRow();
     assert.ok(garmentDraft.requestKey);
     // 刷新后恢复原单草稿和 requestKey；重复点击只发送一次建档请求。
     await page.reload({ waitUntil: 'networkidle0' });
@@ -116,20 +165,40 @@ async function main() {
     await page.evaluate(id => loadOrder(id), order.id);
     await page.waitForFunction(id => currentOrder?.id === id && document.querySelector('#gForm .g-row'), {}, order.id);
     assert.equal(await page.$eval('#gForm .g-desc', el => el.value), '深蓝色 <验收>');
-    assert.equal(await page.evaluate(() => document.querySelector('#gForm .g-row')._requestKey), garmentDraft.requestKey);
+    assert.equal(await page.$eval('#gForm .g-cat', el => el.value), '外套');
+    assert.equal(await page.$eval('#gForm .g-row .g-step-number', el => el.textContent), '1');
+    // 行键沿用草稿里的 requestKey：同一录入重试只落一条建档记录。
+    assert.equal(await page.$eval('#gForm .g-row', row => row.dataset.requestKey), garmentDraft.requestKey);
+    // 重复点击只发送一次建档请求：首个请求挂起期间表单控件禁用、不能加行、第二次提交被挡。
     await page.evaluate(() => {
       window.originalFetch = window.fetch;
       window.garmentCreates = 0;
-      window.fetch = (url, options) => {
-        if (String(url).includes('/garments') && options?.method === 'POST') window.garmentCreates++;
+      window.fetch = async (url, options) => {
+        if (String(url).includes('/garments') && options?.method === 'POST') {
+          window.garmentCreates++;
+          await new Promise(resolve => { window.releaseGarmentCreate = resolve; });
+        }
         return window.originalFetch(url, options);
       };
     });
-    await page.evaluate(() => Promise.all([submitGarments(), submitGarments()]));
+    const firstSubmit = page.evaluate(() => submitGarments());
+    await page.waitForFunction(() => window.garmentCreates === 1 && document.querySelector('#gForm .g-desc')?.disabled === true);
+    assert.equal(await page.$eval('#gSubmitBtn', el => el.textContent), '正在保存…');
+    assert.equal(await page.$eval('#gForm .g-row .mini-btn.warn', el => el.disabled), true);
+    assert.equal(await page.$eval('#gForm .g-photo-btn input', el => el.disabled), true);
+    await page.evaluate(() => { addGarmentRow(); return submitGarments(); });
+    assert.equal(await page.evaluate(() => garmentFormView.rows.length), 1);
+    assert.equal(await page.evaluate(() => window.garmentCreates), 1);
+    await page.evaluate(() => window.releaseGarmentCreate());
+    await firstSubmit;
     await page.waitForFunction(() => currentOrderGarments.length === 1);
     assert.equal(await page.evaluate(() => window.garmentCreates), 1);
     assert.equal(await page.evaluate(() => localStorage.getItem(garmentDraftKey(currentOrder.id))), null);
     await page.evaluate(() => { window.fetch = window.originalFetch; });
+    // 提交成功后表单清空、保存态复位（loadGarments 完成后不会误恢复草稿）。
+    assert.equal(await page.$eval('#gForm', el => el.children.length), 0);
+    assert.equal(await page.evaluate(() => garmentFormView.saving), false);
+    assert.equal(await page.evaluate(() => garmentFormView.rows.length), 0);
     assert.equal(await page.$eval('#gPrintAllBtn', el => el.disabled), false);
     assert.equal(await page.$$eval('#gList .g-item-actions button', buttons => buttons.filter(button => button.textContent === '打印水洗唛').length), 1);
     // React 衣物列表：汇总、流程步骤、复核状态与档案行来自同一视图状态；补拍 input 由 React 渲染并交给经典脚本处理上传。
@@ -566,7 +635,7 @@ async function main() {
     await page.evaluate(() => searchOfflineCustomers());
     assert.equal(await page.evaluate(() => offlineProfiles.length), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: React exception panel (form wired to legacy submit, remount with server values, read-only/loading/error states, close clears DOM), React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
+    console.log('PASS: React garment entry form (controlled inputs persist drafts, add/remove rows, 50-row cap, photo upload failure/success/remove, controls disabled while saving, double submit sends once), React exception panel (form wired to legacy submit, remount with server values, read-only/loading/error states, close clears DOM), React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
   } finally { if (browser.connected) await browser.close().catch(error => console.error('Browser cleanup:', error.message)); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
