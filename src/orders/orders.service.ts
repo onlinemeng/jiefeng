@@ -119,10 +119,12 @@ export class OrdersService {
       return dtoOut;
     }
 
+    // 订单号必须在自增之前取：genOrderNo 读的是 memSeq + 1，与线下建单路径保持同一语义，否则紧随其后的线下订单会撞号。
+    const memOrderNo = this.genOrderNo();
     this.memSeq += 1;
     const order = {
       id: `mo-${this.memSeq}`,
-      orderNo: this.genOrderNo(),
+      orderNo: memOrderNo,
       userId: uid,
       status: 'pending_pay',
       payStatus: 'unpaid',

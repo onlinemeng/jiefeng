@@ -212,6 +212,13 @@ async function main() {
     const dashboard = await request('/staff/stats/dashboard');
     const orders = app.get(OrdersService).listForStatistics();
     assert.equal(dashboard.today.totalRevenueFen, orders.filter(o => o.payStatus === 'paid').reduce((s, o) => s + o.paidFen, 0));
+    // 内存模式订单号必须唯一：线上路径曾在自增之后取号，紧随小程序订单创建的线下订单会与之撞号，按订单号查询会返回他人订单。
+    const afterOnline = await request('/staff/orders/offline', 'POST', draft(profile, product, { remark: '撞号回归：紧随小程序订单的线下订单' }));
+    assert.notEqual(afterOnline.orderNo, online.orderNo, 'an offline order created right after a miniprogram order must not reuse its number');
+    assert.equal((await request(`/staff/orders/${afterOnline.orderNo}`)).id, afterOnline.id);
+    assert.equal((await request(`/staff/orders/${online.orderNo}`)).id, online.id);
+    const allOrderNos = app.get(OrdersService).listForStatistics().map(o => o.orderNo);
+    assert.equal(new Set(allOrderNos).size, allOrderNos.length, 'order numbers must be unique across online and offline orders');
     assert.ok(dashboard.topProducts.length);
     assert.equal(dashboard.sourceBreakdown.offline.orders, 3);
     assert.equal(dashboard.sourceBreakdown.offline.revenueFen, dashboard.today.totalRevenueFen);
