@@ -523,23 +523,8 @@
     </div>
     <details class="card offline-order-card">
       <summary class="sec-title">线下顾客代录洗护订单</summary>
-      <div class="coupon-meta" style="margin-top:0">仅关联独立线下顾客档案，不关联微信用户。先创建待支付订单；顾客实际线下付款后再登记收款。</div>
-      <div class="offline-order-grid">
-        <div class="full"><label for="offlineCustomerQuery">顾客档案</label><div class="ext-row"><input id="offlineCustomerQuery" type="search" maxlength="80" placeholder="输入姓名、手机号或会员编号"><button id="offlineCustomerSearchBtn" class="btn-line" type="button" onclick="searchOfflineCustomers()">查询档案</button></div><div id="offlineCustomerResults" class="coupon-meta"></div></div>
-        <div class="full"><label>洗护商品</label>        <div id="offlineItemRows"></div><div class="offline-total" id="offlineTotal">预计应付：¥0.00</div><button class="mini-btn" type="button" onclick="addOfflineItemRow()">＋ 添加商品</button></div>
-        <div><label for="offlinePickupType">取送方式</label><select id="offlinePickupType" onchange="toggleOfflineAddress()"><option value="store">到店自送（免配送费）</option><option value="home">上门取送</option></select></div>
-        <div id="offlineDeliveryWrap" class="hidden"><label for="offlineDeliveryFen">上门费（元，默认 5，可改为 0）</label><input id="offlineDeliveryFen" type="number" min="0" max="10000" step="0.01" value="5"></div>
-        <div id="offlineSlotWrap" class="hidden full"><label>预约取衣时段</label><input id="offlinePickupSlot" type="hidden"><div class="offline-slot-picker" id="offlineSlotPicker"><div class="offline-slot-days" id="offlineSlotDays" role="group" aria-label="预约日期"></div><div class="offline-slot-times" id="offlineSlotTimes" role="group" aria-label="预约时段"></div><div class="offline-slot-summary" id="offlineSlotSummary" aria-live="polite"></div></div></div>
-        <div id="offlineAddressPickerWrap" class="hidden full"><label for="offlineProfileAddressSelect">引用线下会员地址簿</label><div id="offlineProfileAddressPicker" class="offline-address-picker"></div><p class="member-field-note">仅读取当前所选线下档案的地址；选择后自动回填，也可继续手工修改。</p></div>
-        <div id="offlineContactWrap" class="hidden"><label for="offlineContact">联系人</label><input id="offlineContact" maxlength="100"></div>
-        <div id="offlinePhoneWrap" class="hidden"><label for="offlinePhone">联系电话</label><input id="offlinePhone" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel"></div>
-        <div id="offlineRegionWrap" class="hidden"><label for="offlineRegion">地区</label><input id="offlineRegion" maxlength="100"></div>
-        <div id="offlineDetailWrap" class="hidden"><label for="offlineDetail">详细地址</label><input id="offlineDetail" maxlength="200"></div>
-        <div class="full"><label for="offlineRemark">顾客备注（选填）</label><textarea id="offlineRemark" maxlength="200" rows="2"></textarea></div>
-      </div>
-      <button class="btn-primary" id="createOfflineOrderBtn" type="button" onclick="createOfflineOrder()">创建待支付订单</button>
-      <button class="mini-btn warn" id="resetOfflineDraftBtn" type="button" onclick="resetOfflineDraft()" hidden>放弃失败请求草稿并重新生成编号</button>
-      <div id="offlineOrderHint" class="coupon-meta" aria-live="polite"></div>
+      <!-- 表单主体由 React（staff-ui/offline-order-form.jsx）根挂渲染；草稿、幂等 requestKey、校验与请求仍在经典脚本 -->
+      <div id="offlineOrderFormMount"></div>
     </details>
     <section class="card" id="orderListCard" aria-labelledby="orderQueueHeading">
       <header class="order-list-heading">
@@ -964,6 +949,7 @@
 <script type="module" src="staff-components/stats-kpi.js"></script>
 <script type="module" src="staff-components/order-queue.js"></script>
 <script type="module" src="staff-components/order-toolbar.js"></script>
+<script type="module" src="staff-components/offline-order-form.js"></script>
 <script type="module" src="staff-components/stats-report.js"></script>
 <script type="module" src="staff-components/garment-queue.js"></script>
 <script type="module" src="staff-components/order-detail.js"></script>
@@ -984,7 +970,6 @@ function init() {
   document.querySelector('.offline-order-card').addEventListener('input', persistOfflineDraft);
   document.querySelector('.offline-order-card').addEventListener('change', persistOfflineDraft);
   document.querySelector('.offline-order-card').addEventListener('toggle', persistOfflineDraft);
-  document.getElementById('offlineDeliveryFen').addEventListener('input', updateOfflineTotal);
 }
 function saveKey() {
   const k = document.getElementById('staffKey').value.trim();
@@ -1705,121 +1690,150 @@ function currencyFen(yuan) { return Math.round(Number(yuan) * 100); }
 function offlineRequestId() {
   return window.crypto && crypto.randomUUID ? crypto.randomUUID() : `offline-${Date.now()}-${Math.random().toString(36).slice(2, 16)}`;
 }
+// 线下代录表单：视图状态 + 草稿 + 幂等请求。呈现由 React（staff-ui/offline-order-form.jsx）负责，
+// 受控控件的改动经 updateOfflineField / updateOfflineItemRow 回写状态并即时持久化草稿。
+const OFFLINE_TEXT_FIELDS = ['offlineCustomerQuery', 'offlineRemark', 'offlineDeliveryFen', 'offlineContact', 'offlinePhone', 'offlineRegion', 'offlineDetail'];
+const OFFLINE_EMPTY_ITEMS = () => [{ productId: '', qty: '1' }];
+let offlineFormView = {
+  productsLoaded: false, products: [],
+  fields: { offlineCustomerQuery: '', offlineRemark: '', offlineDeliveryFen: '5', offlineContact: '', offlinePhone: '', offlineRegion: '', offlineDetail: '' },
+  items: OFFLINE_EMPTY_ITEMS(), total: '预计应付：¥0.00',
+  pickupType: 'store', slot: '', slotDay: '', slotTime: '',
+  profileSelected: false, selectedText: '',
+  search: { phase: 'idle', profiles: [] },
+  address: { phase: 'idle', options: [] },
+  locked: false, creating: false, hasKey: false,
+  hint: { text: '', retryProducts: false },
+};
+let offlineAddressRows = [];
+function publishOfflineForm(patch = {}) {
+  offlineFormView = { ...offlineFormView, ...patch };
+  window.dispatchEvent(new CustomEvent('jf:offline-order-form', { detail: offlineFormView }));
+}
+function setOfflineHint(text, retryProducts = false) { publishOfflineForm({ hint: { text, retryProducts } }); }
+
 function hasOfflineDraft() {
-  return Boolean(offlineRequestKey || selectedOfflineProfile || [...document.querySelectorAll('#offlineItemRows select')].some(el => el.value) || ['offlineCustomerQuery','offlineRemark','offlinePickupSlot','offlineContact','offlinePhone','offlineRegion','offlineDetail'].some(id => document.getElementById(id).value.trim()) || document.getElementById('offlinePickupType').value === 'home');
+  const view = offlineFormView;
+  return Boolean(offlineRequestKey || selectedOfflineProfile || view.items.some(item => item.productId)
+    || ['offlineCustomerQuery', 'offlineRemark', 'offlineContact', 'offlinePhone', 'offlineRegion', 'offlineDetail'].some(id => view.fields[id].trim())
+    || view.slot || view.pickupType === 'home');
 }
 function lockOfflineDraft(locked) {
-  document.querySelectorAll('.offline-order-card input, .offline-order-card select, .offline-order-card textarea, .offline-order-card button:not(#createOfflineOrderBtn):not(#resetOfflineDraftBtn)').forEach(el => { el.disabled = locked; });
-  document.getElementById('createOfflineOrderBtn').disabled = offlineCreating;
+  publishOfflineForm({ locked });
 }
 function persistOfflineDraft() {
+  const view = offlineFormView;
   const draft = { key: offlineRequestKey, payload: offlineRequestPayload, profile: selectedOfflineProfile, open: document.querySelector('.offline-order-card').open,
-    query: document.getElementById('offlineCustomerQuery').value, remark: document.getElementById('offlineRemark').value,
-    pickupType: document.getElementById('offlinePickupType').value, delivery: document.getElementById('offlineDeliveryFen').value,
-    slot: document.getElementById('offlinePickupSlot').value, contact: document.getElementById('offlineContact').value,
-    phone: document.getElementById('offlinePhone').value, region: document.getElementById('offlineRegion').value, detail: document.getElementById('offlineDetail').value,
-    items: [...document.querySelectorAll('#offlineItemRows .offline-product-row')].map(row => ({ productId: row.querySelector('select').value, qty: row.querySelector('input').value })) };
+    query: view.fields.offlineCustomerQuery, remark: view.fields.offlineRemark, pickupType: view.pickupType, delivery: view.fields.offlineDeliveryFen,
+    slot: view.slot, contact: view.fields.offlineContact, phone: view.fields.offlinePhone, region: view.fields.offlineRegion, detail: view.fields.offlineDetail,
+    items: view.items.map(item => ({ productId: item.productId, qty: item.qty })) };
   if (!hasOfflineDraft()) { localStorage.removeItem(OFFLINE_DRAFT_KEY); return; }
   try { localStorage.setItem(OFFLINE_DRAFT_KEY, JSON.stringify(draft)); }
-  catch { document.getElementById('offlineOrderHint').textContent = '浏览器无法保存草稿，请保持本页打开直到订单创建完成。'; }
+  catch { setOfflineHint('浏览器无法保存草稿，请保持本页打开直到订单创建完成。'); }
 }
 function restoreOfflineDraft() {
   try {
     const draft = JSON.parse(localStorage.getItem(OFFLINE_DRAFT_KEY) || 'null');
     if (!draft) return;
     document.querySelector('.offline-order-card').open = Boolean(draft.open);
-    document.getElementById('offlineCustomerQuery').value = draft.query || '';
-    document.getElementById('offlineRemark').value = draft.remark || '';
-    document.getElementById('offlinePickupType').value = draft.pickupType || 'store';
-    document.getElementById('offlineDeliveryFen').value = draft.delivery || '5';
-    [['offlinePickupSlot','slot'],['offlineContact','contact'],['offlinePhone','phone'],['offlineRegion','region'],['offlineDetail','detail']].forEach(([id,key]) => document.getElementById(id).value = draft[key] || '');
     offlineRequestKey = draft.key || null; offlineRequestPayload = draft.payload || null; selectedOfflineProfile = draft.profile || null;
-    if (selectedOfflineProfile) document.getElementById('offlineCustomerResults').textContent = `已选择：${selectedOfflineProfile.name} · ${selectedOfflineProfile.phone}`;
-    toggleOfflineAddress();
+    const fields = { ...offlineFormView.fields, offlineCustomerQuery: draft.query || '', offlineRemark: draft.remark || '', offlineDeliveryFen: draft.delivery || '5', offlineContact: draft.contact || '', offlinePhone: draft.phone || '', offlineRegion: draft.region || '', offlineDetail: draft.detail || '' };
+    publishOfflineForm({
+      fields, pickupType: draft.pickupType || 'store', slot: draft.slot || '',
+      items: Array.isArray(draft.items) && draft.items.length ? draft.items.map(item => ({ productId: item.productId || '', qty: item.qty || '1' })) : OFFLINE_EMPTY_ITEMS(),
+      profileSelected: Boolean(selectedOfflineProfile), selectedText: selectedOfflineProfile ? `已选择：${selectedOfflineProfile.name} · ${selectedOfflineProfile.phone}` : '',
+      hasKey: Boolean(offlineRequestKey), locked: Boolean(offlineRequestKey),
+    });
     renderOfflineSlotPicker();
+    updateOfflineTotal();
     if (selectedOfflineProfile) loadOfflineProfileAddressOptions(selectedOfflineProfile.id);
-    if (draft.items?.length) draft.items.forEach(item => { addOfflineItemRow(true); const row = document.querySelector('#offlineItemRows .offline-product-row:last-child'); const select = row.querySelector('select'); if (item.productId) { const option = new Option('已选商品（正在加载）', item.productId); select.add(option); select.value = item.productId; } row.querySelector('input').value = item.qty; });
-    if (offlineRequestKey) { document.getElementById('offlineOrderHint').textContent = '已恢复未完成请求草稿。为避免重复订单，请保持内容不变后重试。'; document.getElementById('resetOfflineDraftBtn').hidden = false; lockOfflineDraft(true); }
+    if (offlineRequestKey) setOfflineHint('已恢复未完成请求草稿。为避免重复订单，请保持内容不变后重试。');
   } catch { localStorage.removeItem(OFFLINE_DRAFT_KEY); }
+}
+
+function updateOfflineField(id, value) {
+  if (offlineRequestKey || offlineCreating) return;
+  publishOfflineForm({ fields: { ...offlineFormView.fields, [id]: value } });
+  if (id === 'offlineDeliveryFen') updateOfflineTotal();
+  persistOfflineDraft();
 }
 async function searchOfflineCustomers() {
   if (offlineRequestKey) return;
-  const q = document.getElementById('offlineCustomerQuery').value.trim();
+  const q = offlineFormView.fields.offlineCustomerQuery.trim();
   if (q.length < 2 || q.length > 80) return toast('请输入 2–80 个字符查询档案', false);
   const seq = ++offlineProfileSearchSeq;
-  const button = document.getElementById('offlineCustomerSearchBtn');
-  const results = document.getElementById('offlineCustomerResults');
-  button.disabled = true; results.textContent = '正在查询顾客档案…';
+  publishOfflineForm({ search: { phase: 'loading', profiles: [] } });
   try {
     const result = await offlineRequest(`/staff/customers?q=${encodeURIComponent(q)}`);
     if (seq !== offlineProfileSearchSeq) return;
     offlineProfiles = (result.profiles || []).filter(p => p.status === 'active');
-    results.innerHTML = offlineProfiles.length ? offlineProfiles.map((p, i) => `<div class="offline-customer-choice"><span>${esc(p.name)} · ${esc(p.phone)} · ${esc(p.memberNo)}</span><button type="button" class="mini-btn" onclick="selectOfflineProfile(${i})">选择</button></div>`).join('') : '未找到可用档案，请先在会员页创建或启用线下顾客档案。';
+    publishOfflineForm({ search: { phase: 'ready', profiles: offlineProfiles.map(p => ({ name: p.name, phone: p.phone, memberNo: p.memberNo })) } });
   } catch (e) {
-    if (seq === offlineProfileSearchSeq) results.innerHTML = `${esc(e.message || '档案查询失败')} <button type="button" class="mini-btn" onclick="searchOfflineCustomers()">重试查询</button>`;
-  } finally { if (seq === offlineProfileSearchSeq) button.disabled = Boolean(offlineRequestKey); }
+    if (seq === offlineProfileSearchSeq) publishOfflineForm({ search: { phase: 'error', profiles: [], message: e.message || '档案查询失败' } });
+  }
 }
 function selectOfflineProfile(index) {
   if (offlineRequestKey) return toast('失败请求草稿已锁定，请保持内容不变重试或显式放弃草稿。', false);
   selectedOfflineProfile = offlineProfiles[index];
   if (!selectedOfflineProfile || selectedOfflineProfile.status !== 'active') return toast('该档案不可用，请重新查询', false);
-  document.getElementById('offlineCustomerResults').textContent = `已选择：${selectedOfflineProfile.name} · ${selectedOfflineProfile.phone}`;
-  toggleOfflineAddress();
+  publishOfflineForm({ profileSelected: true, selectedText: `已选择：${selectedOfflineProfile.name} · ${selectedOfflineProfile.phone}` });
   persistOfflineDraft();
   loadOfflineProfileAddressOptions(selectedOfflineProfile.id);
 }
 async function loadOfflineProfileAddressOptions(profileId) {
-  const picker = document.getElementById('offlineProfileAddressPicker');
-  const fields = ['offlineContact', 'offlinePhone', 'offlineRegion', 'offlineDetail'];
-  const initial = fields.map(id => document.getElementById(id).value);
-  picker.innerHTML = '<span class="coupon-meta">正在加载该档案的地址簿…</span>';
+  const initial = ['offlineContact', 'offlinePhone', 'offlineRegion', 'offlineDetail'].map(id => offlineFormView.fields[id]);
+  const pack = patch => ({ profileId, selected: '', ...patch });
+  publishOfflineForm({ address: pack({ phase: 'loading', options: [] }) });
   try {
     const rows = await offlineRequest(`/staff/customers/${encodeURIComponent(profileId)}/addresses`);
     if (selectedOfflineProfile?.id !== profileId || offlineRequestKey || offlineCreating) return;
-    picker.innerHTML = '';
     if (!Array.isArray(rows) || !rows.length) {
-      picker.innerHTML = '<span class="coupon-meta">该档案暂无地址，请在下方手工填写。</span>';
+      publishOfflineForm({ address: pack({ phase: 'empty', options: [] }) });
       return;
     }
-    const select = document.createElement('select'); select.id = 'offlineProfileAddressSelect'; select.setAttribute('aria-label', '选择线下会员常用地址');
-    select.innerHTML = '<option value="">请选择常用地址</option>' + rows.map(row => `<option value="${esc(row.id)}">${esc(row.contact)} · ${esc(row.phone)} · ${esc(row.region)} ${esc(row.detail)}${row.isDefault ? '（默认）' : ''}</option>`).join('');
-    select.onchange = () => {
-      if (offlineRequestKey || offlineCreating || selectedOfflineProfile?.id !== profileId) return;
-      const row = rows.find(item => item.id === select.value);
-      if (!row) return;
-      document.getElementById('offlineContact').value = row.contact || '';
-      document.getElementById('offlinePhone').value = row.phone || '';
-      document.getElementById('offlineRegion').value = row.region || '';
-      document.getElementById('offlineDetail').value = row.detail || '';
-      persistOfflineDraft();
-    };
-    picker.appendChild(select);
+    offlineAddressRows = rows;
+    publishOfflineForm({ address: pack({ phase: 'ready', options: rows.map(row => ({ id: row.id, contact: row.contact, phone: row.phone, region: row.region, detail: row.detail, isDefault: Boolean(row.isDefault) })) }) });
     const preferred = rows.find(row => row.isDefault);
     // 仅在四个字段始终保持为空时自动使用默认地址，不覆盖并发手填或已恢复草稿。
-    if (preferred && initial.every((value, index) => !value && document.getElementById(fields[index]).value === value)) { select.value = preferred.id; select.onchange(); }
-    else select.value = '';
+    if (preferred && initial.every((value, index) => !value && offlineFormView.fields[['offlineContact', 'offlinePhone', 'offlineRegion', 'offlineDetail'][index]] === value)) selectOfflineAddress(preferred, profileId);
   } catch (e) {
-    if (selectedOfflineProfile?.id === profileId && !offlineRequestKey) picker.innerHTML = `<span class="coupon-meta">地址簿加载失败：${esc(e.message || '请手工填写')}</span> <button type="button" class="mini-btn" onclick="loadOfflineProfileAddressOptions('${esc(profileId)}')">重试</button>`;
+    if (selectedOfflineProfile?.id === profileId && !offlineRequestKey) publishOfflineForm({ address: pack({ phase: 'error', options: [], message: e.message || '请手工填写' }) });
   }
+}
+function selectOfflineAddress(row, profileId = selectedOfflineProfile?.id) {
+  if (offlineRequestKey || offlineCreating || selectedOfflineProfile?.id !== profileId) return;
+  const source = offlineAddressRows.find(item => item.id === row?.id);
+  if (!source) return;
+  publishOfflineForm({ fields: { ...offlineFormView.fields, offlineContact: source.contact || '', offlinePhone: source.phone || '', offlineRegion: source.region || '', offlineDetail: source.detail || '' }, address: { ...offlineFormView.address, selected: source.id } });
+  persistOfflineDraft();
 }
 function addOfflineItemRow(restoring = false) {
   if (!restoring && offlineRequestKey) return;
-  const rows = document.getElementById('offlineItemRows');
-  if (rows.children.length >= 100) return toast('每单最多 100 项商品', false);
-  const row = document.createElement('div'); row.className = 'offline-product-row';
-  row.innerHTML = `<select aria-label="洗护商品"><option value="">选择商品</option>${offlineProducts.map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ¥${(p.priceFen / 100).toFixed(2)}</option>`).join('')}</select><input type="number" min="1" max="99" step="1" value="1" aria-label="数量"><button type="button" class="mini-btn" onclick="if(!offlineRequestKey){this.closest('.offline-product-row').remove();updateOfflineTotal();persistOfflineDraft()}">移除</button>`;
-  row.querySelectorAll('select,input').forEach(el => { el.addEventListener('change', updateOfflineTotal); el.addEventListener('input', updateOfflineTotal); });
-  rows.appendChild(row); updateOfflineTotal();
+  if (offlineFormView.items.length >= 100) return toast('每单最多 100 项商品', false);
+  publishOfflineForm({ items: [...offlineFormView.items, { productId: '', qty: '1' }] });
+  updateOfflineTotal();
+}
+function removeOfflineItemRow(index) {
+  if (offlineRequestKey || offlineCreating) return;
+  publishOfflineForm({ items: offlineFormView.items.filter((_, i) => i !== index) });
+  updateOfflineTotal();
+  persistOfflineDraft();
+}
+function updateOfflineItemRow(index, patch) {
+  if (offlineRequestKey || offlineCreating) return;
+  publishOfflineForm({ items: offlineFormView.items.map((item, i) => i === index ? { ...item, ...patch } : item) });
+  updateOfflineTotal();
+  persistOfflineDraft();
 }
 function updateOfflineTotal() {
-  const goods = [...document.querySelectorAll('#offlineItemRows .offline-product-row')].reduce((sum, row) => {
-    const product = offlineProducts.find(p => p.id === row.querySelector('select').value);
-    const qty = Number(row.querySelector('input').value);
+  const goods = offlineFormView.items.reduce((sum, item) => {
+    const product = offlineProducts.find(p => p.id === item.productId);
+    const qty = Number(item.qty);
     return sum + (product && Number.isInteger(qty) && qty > 0 ? product.priceFen * qty : 0);
   }, 0);
-  const rawFee = document.getElementById('offlineDeliveryFen').value;
-  const fee = document.getElementById('offlinePickupType').value === 'home' && rawFee !== '' && Number.isFinite(Number(rawFee)) ? currencyFen(rawFee) : 0;
-  document.getElementById('offlineTotal').textContent = `预计应付：¥${((goods + fee) / 100).toFixed(2)}`;
+  const rawFee = offlineFormView.fields.offlineDeliveryFen;
+  const fee = offlineFormView.pickupType === 'home' && rawFee !== '' && Number.isFinite(Number(rawFee)) ? currencyFen(rawFee) : 0;
+  publishOfflineForm({ total: `预计应付：¥${((goods + fee) / 100).toFixed(2)}` });
 }
 function offlineSlotDays() {
   return ['今天', '明天', '后天'].map((label, offset) => {
@@ -1829,112 +1843,98 @@ function offlineSlotDays() {
     return { label: `${label} ${month}-${day}`, value: `${date.getFullYear()}-${month}-${day}` };
   });
 }
+/** 只派发时段选择器的视图状态（选中日期/时段）；按钮由 React 渲染。 */
 function renderOfflineSlotPicker() {
   const days = offlineSlotDays();
-  const picker = document.getElementById('offlineSlotPicker');
-  const value = document.getElementById('offlinePickupSlot').value.trim();
-  const match = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}-\d{2}:\d{2})$/.exec(value);
-  let selectedDay = match && days.some(day => day.value === match[1]) ? match[1] : picker.dataset.day;
+  const match = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}-\d{2}:\d{2})$/.exec(offlineFormView.slot.trim());
+  let selectedDay = match && days.some(day => day.value === match[1]) ? match[1] : offlineFormView.slotDay;
   if (!days.some(day => day.value === selectedDay)) selectedDay = days[0].value;
   const selectedTime = match && OFFLINE_SLOT_TIMES.includes(match[2]) ? match[2] : '';
-  picker.dataset.day = selectedDay;
-  document.getElementById('offlineSlotDays').innerHTML = days.map(day => `<button type="button" class="offline-slot-option ${day.value === selectedDay ? 'active' : ''}" data-slot-day="${day.value}" aria-pressed="${day.value === selectedDay}">${day.label}</button>`).join('');
-  document.getElementById('offlineSlotTimes').innerHTML = OFFLINE_SLOT_TIMES.map(time => `<button type="button" class="offline-slot-option ${time === selectedTime ? 'active' : ''}" data-slot-time="${time}" aria-pressed="${time === selectedTime}">${time}</button>`).join('');
-  picker.querySelectorAll('[data-slot-day]').forEach(button => { button.onclick = () => selectOfflineSlot(button.dataset.slotDay, null); });
-  picker.querySelectorAll('[data-slot-time]').forEach(button => { button.onclick = () => selectOfflineSlot(null, button.dataset.slotTime); });
-  document.getElementById('offlineSlotSummary').textContent = value ? `已预约：${value}` : '请选择取衣日期与时段';
+  publishOfflineForm({ slotDay: selectedDay, slotTime: selectedTime });
 }
 function selectOfflineSlot(day, time) {
   if (offlineRequestKey || offlineCreating) return;
-  const picker = document.getElementById('offlineSlotPicker');
-  const selectedDay = day || picker.dataset.day || offlineSlotDays()[0].value;
-  const current = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}-\d{2}:\d{2})$/.exec(document.getElementById('offlinePickupSlot').value.trim());
+  const selectedDay = day || offlineFormView.slotDay || offlineSlotDays()[0].value;
+  const current = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}-\d{2}:\d{2})$/.exec(offlineFormView.slot.trim());
   const selectedTime = time || (current ? current[2] : '');
-  picker.dataset.day = selectedDay;
-  document.getElementById('offlinePickupSlot').value = selectedTime ? `${selectedDay} ${selectedTime}` : '';
+  // 选中日期必须先落到状态：未选时段时 slot 为空，重绘只能从 slotDay 读当前日期。
+  publishOfflineForm({ slotDay: selectedDay, slot: selectedTime ? `${selectedDay} ${selectedTime}` : '' });
   renderOfflineSlotPicker(); persistOfflineDraft();
 }
-function toggleOfflineAddress() {
-  const home = document.getElementById('offlinePickupType').value === 'home';
-  ['offlineDeliveryWrap','offlineSlotWrap','offlineContactWrap','offlinePhoneWrap','offlineRegionWrap','offlineDetailWrap'].forEach(id => document.getElementById(id).classList.toggle('hidden', !home));
-  document.getElementById('offlineAddressPickerWrap').classList.toggle('hidden', !home || !selectedOfflineProfile);
-  if (home) renderOfflineSlotPicker();
+function setOfflinePickupType(value) {
+  if (!['store', 'home'].includes(value)) return;
+  publishOfflineForm({ pickupType: value });
+  if (value === 'home') renderOfflineSlotPicker();
   updateOfflineTotal();
+  persistOfflineDraft();
 }
 async function loadOfflineProducts() {
   if (offlineProductsLoading) return;
   offlineProductsLoading = true;
-  const hint = document.getElementById('offlineOrderHint');
-  if (!offlineRequestKey) hint.textContent = '正在加载上架商品…';
+  if (!offlineRequestKey) setOfflineHint('正在加载上架商品…');
   try {
     offlineProducts = (await offlineRequest('/staff/catalog/products')).filter(p => p.status === 'on');
-    hint.textContent = offlineRequestKey ? '未完成请求已恢复，请直接重试。草稿内容已锁定以避免重复建单。' : offlineProducts.length ? '' : '暂无上架商品，请先在商品管理中上架洗护商品。';
-    const existingRows = [...document.querySelectorAll('#offlineItemRows .offline-product-row')];
-    if (!existingRows.length) addOfflineItemRow();
-    else existingRows.forEach(row => {
-      const select = row.querySelector('select');
-      const selected = select.value;
-      select.innerHTML = `<option value="">选择商品</option>${offlineProducts.map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ¥${(p.priceFen / 100).toFixed(2)}</option>`).join('')}`;
-      if (selected && !offlineProducts.some(p => p.id === selected)) select.add(new Option('原商品已下架，请重新选择', selected));
-      select.value = selected;
-    });
+    setOfflineHint(offlineRequestKey ? '未完成请求已恢复，请直接重试。草稿内容已锁定以避免重复建单。' : offlineProducts.length ? '' : '暂无上架商品，请先在商品管理中上架洗护商品。');
+    publishOfflineForm({ productsLoaded: true, products: offlineProducts.map(p => ({ id: p.id, name: p.name, priceFen: p.priceFen })) });
+    if (!offlineFormView.items.length) addOfflineItemRow();
     updateOfflineTotal();
     lockOfflineDraft(Boolean(offlineRequestKey));
   } catch (e) {
-    hint.innerHTML = `${esc(e.message || '商品列表加载失败')} <button type="button" class="mini-btn" onclick="loadOfflineProducts()">重试加载商品</button>`;
+    setOfflineHint(e.message || '商品列表加载失败', true);
   } finally { offlineProductsLoading = false; }
 }
 function resetOfflineDraft() {
   if (offlineCreating) return;
   if (!confirm('放弃当前失败请求并生成新请求编号？如果服务端已创建成功，重建编号可能造成重复订单。')) return;
   offlineRequestKey = null; offlineRequestPayload = null; localStorage.removeItem(OFFLINE_DRAFT_KEY);
-  document.getElementById('resetOfflineDraftBtn').hidden = true;
   lockOfflineDraft(false);
-  document.getElementById('offlineOrderHint').textContent = '草稿请求编号已重置；请确认服务端未创建旧订单后，再提交为新请求。';
+  publishOfflineForm({ hasKey: false });
+  setOfflineHint('草稿请求编号已重置；请确认服务端未创建旧订单后，再提交为新请求。');
 }
 async function createOfflineOrder() {
   if (offlineCreating) return;
-  const hint = document.getElementById('offlineOrderHint');
+  const view = offlineFormView;
   let payload;
   if (offlineRequestKey && offlineRequestPayload) {
     payload = JSON.parse(JSON.stringify(offlineRequestPayload));
   } else {
     if (!selectedOfflineProfile || selectedOfflineProfile.status !== 'active') return toast('请查询并选择可用的线下顾客档案', false);
     if (!offlineProducts.length) return toast('商品列表尚未加载，请先重试加载商品', false);
-    const items = [...document.querySelectorAll('#offlineItemRows .offline-product-row')].map(row => ({ productId: row.querySelector('select').value, qty: Number(row.querySelector('input').value) }));
+    const items = view.items.map(item => ({ productId: item.productId, qty: Number(item.qty) }));
     if (!items.length || items.length > 100 || items.some(i => !offlineProducts.some(p => p.id === i.productId) || !Number.isInteger(i.qty) || i.qty < 1 || i.qty > 99)) return toast('请完整选择有效商品，每单最多 100 项，数量须为 1–99 的整数', false);
-    const pickupType = document.getElementById('offlinePickupType').value;
-    payload = { customerProfileId: selectedOfflineProfile.id, items, pickupType, remark: document.getElementById('offlineRemark').value.trim() };
+    const pickupType = view.pickupType;
+    payload = { customerProfileId: selectedOfflineProfile.id, items, pickupType, remark: view.fields.offlineRemark.trim() };
     if (pickupType === 'home') {
-      const delivery = document.getElementById('offlineDeliveryFen').value;
-      Object.assign(payload, { pickupSlot: document.getElementById('offlinePickupSlot').value.trim(), deliveryFen: currencyFen(delivery), contact: document.getElementById('offlineContact').value.trim(), phone: document.getElementById('offlinePhone').value.trim(), region: document.getElementById('offlineRegion').value.trim(), detail: document.getElementById('offlineDetail').value.trim() });
+      const delivery = view.fields.offlineDeliveryFen;
+      Object.assign(payload, { pickupSlot: view.slot.trim(), deliveryFen: currencyFen(delivery), contact: view.fields.offlineContact.trim(), phone: view.fields.offlinePhone.trim(), region: view.fields.offlineRegion.trim(), detail: view.fields.offlineDetail.trim() });
       if (!payload.contact || !/^1\d{10}$/.test(payload.phone) || !payload.region || !payload.detail || !payload.pickupSlot) return toast('上门订单须填写联系人、11 位手机号、地区、详细地址和预约时段', false);
       if (!/^\d+(\.\d{1,2})?$/.test(delivery) || Number(delivery) > 10000) return toast('上门费须为 0–10000 元，最多两位小数', false);
     }
     offlineRequestKey = offlineRequestId(); offlineRequestPayload = JSON.parse(JSON.stringify(payload));
   }
   payload.clientRequestId = offlineRequestKey;
-  const button = document.getElementById('createOfflineOrderBtn');
-  offlineCreating = true; lockOfflineDraft(true); persistOfflineDraft();
-  button.disabled = true; button.textContent = '正在创建…';
+  offlineCreating = true;
+  publishOfflineForm({ creating: true, hasKey: true });
+  lockOfflineDraft(true); persistOfflineDraft();
   try {
     const order = await offlineRequest('/staff/orders/offline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     offlineRequestKey = null; offlineRequestPayload = null; localStorage.removeItem(OFFLINE_DRAFT_KEY);
-    document.getElementById('resetOfflineDraftBtn').hidden = true;
-    lockOfflineDraft(false);
-    hint.textContent = `已创建 ${order.orderNo}，当前待支付。顾客实际付款后，再在订单详情登记收款。`;
-    selectedOfflineProfile = null; document.getElementById('offlineCustomerQuery').value = ''; document.getElementById('offlineCustomerResults').textContent = ''; document.getElementById('offlineItemRows').innerHTML = ''; document.getElementById('offlineRemark').value = '';
-    document.getElementById('offlinePickupType').value = 'store'; document.getElementById('offlineDeliveryFen').value = '5';
-    ['offlinePickupSlot','offlineContact','offlinePhone','offlineRegion','offlineDetail'].forEach(id => { document.getElementById(id).value = ''; });
-    toggleOfflineAddress(); addOfflineItemRow();
+    selectedOfflineProfile = null; offlineAddressRows = [];
+    publishOfflineForm({
+      hasKey: false, locked: false, profileSelected: false, selectedText: '',
+      search: { phase: 'idle', profiles: [] }, address: { phase: 'idle', options: [] },
+      fields: { offlineCustomerQuery: '', offlineRemark: '', offlineDeliveryFen: '5', offlineContact: '', offlinePhone: '', offlineRegion: '', offlineDetail: '' },
+      items: OFFLINE_EMPTY_ITEMS(), pickupType: 'store', slot: '',
+    });
+    setOfflineHint(`已创建 ${order.orderNo}，当前待支付。顾客实际付款后，再在订单详情登记收款。`);
+    renderOfflineSlotPicker(); updateOfflineTotal();
     await loadOrderList(); await loadOrder(order.id || order.orderNo);
   } catch (e) {
     const rejected = [400, 403, 404].includes(e.statusCode);
-    if (rejected) { offlineRequestKey = null; offlineRequestPayload = null; lockOfflineDraft(false); }
-    hint.textContent = `${e.message || '订单创建失败'}。${rejected ? '服务端已拒绝创建，可修改草稿后重新提交。' : '创建结果未确认，原请求已保留，请直接重试以避免重复建单。'}`;
-    document.getElementById('resetOfflineDraftBtn').hidden = rejected;
+    if (rejected) { offlineRequestKey = null; offlineRequestPayload = null; lockOfflineDraft(false); publishOfflineForm({ hasKey: false }); }
+    setOfflineHint(`${e.message || '订单创建失败'}。${rejected ? '服务端已拒绝创建，可修改草稿后重新提交。' : '创建结果未确认，原请求已保留，请直接重试以避免重复建单。'}`);
     persistOfflineDraft(); toast(e.message || '订单创建失败', false);
-  } finally { offlineCreating = false; button.disabled = false; button.textContent = offlineRequestKey ? '重试原请求' : '创建待支付订单'; }
+  } finally { offlineCreating = false; publishOfflineForm({ creating: false, hasKey: Boolean(offlineRequestKey) }); }
 }
 
 // 订单队列：筛选输入 → 请求计划 → 分页结果 → 组件渲染。

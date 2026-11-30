@@ -14,6 +14,8 @@ async function main() {
   page.on('pageerror', error => errors.push(error.message));
   page.on('error', error => console.error('Page runtime:', error.message));
   page.on('dialog', dialog => dialog.accept(dialog.type() === 'prompt' ? '浏览器验收已实际退还' : undefined));
+  /** 受控输入：全选已有内容后真实键入（代替 el.value= 直接赋值）。 */
+  const typeInto = async (selector, text) => { await page.$eval(selector, el => el.select()); await page.type(selector, text); };
   try {
     await page.setViewport({ width: 1280, height: 1000 });
     await page.goto(target.href, { waitUntil: 'networkidle0' });
@@ -36,20 +38,38 @@ async function main() {
     }
     await page.evaluate(() => switchTab('order'));
     await page.waitForFunction(() => offlineProducts.length > 0);
-    await page.evaluate(() => { document.querySelector('.offline-order-card').open = true; document.getElementById('offlineCustomerQuery').value = '13800000001'; });
-    await page.evaluate(() => searchOfflineCustomers());
-    assert.equal(await page.evaluate(() => offlineProfiles.length), 1);
+    await page.evaluate(() => { document.querySelector('.offline-order-card').open = true; });
+    // React 线下代录表单为受控控件（用户批准改为真实交互）：全选后键入，下拉用 page.select。
+    await typeInto('#offlineCustomerQuery', '13800000001');
+    // 档案查询：失败态显示服务端消息与重试按钮，重试后渲染结果；点“选择”真实选中。
     await page.evaluate(() => {
-      selectOfflineProfile(0);
-      const row = document.querySelector('#offlineItemRows .offline-product-row');
-      row.querySelector('select').value = offlineProducts[0].id;
-      row.querySelector('input').value = '2';
-      document.getElementById('offlinePickupType').value = 'home';
-      document.getElementById('offlineDeliveryFen').value = '0';
-      const fields = { offlineContact: '验收联系人', offlinePhone: '13800000003', offlineRegion: '北京', offlineDetail: '浏览器验收地址', offlineRemark: '草稿恢复验证' };
-      Object.entries(fields).forEach(([id, value]) => document.getElementById(id).value = value);
-      toggleOfflineAddress(); selectOfflineSlot(offlineSlotDays()[1].value, '13:00-15:00'); persistOfflineDraft();
+      window.searchFetch = window.fetch;
+      window.fetch = (url, options) => /\/staff\/customers\?q=/.test(String(url)) ? Promise.resolve(new Response(JSON.stringify({ message: '模拟档案服务不可用' }), { status: 503, headers: { 'Content-Type': 'application/json' } })) : window.searchFetch(url, options);
     });
+    await page.click('#offlineCustomerSearchBtn');
+    await page.waitForFunction(() => document.getElementById('offlineCustomerResults').textContent.includes('模拟档案服务不可用'));
+    assert.equal(await page.$eval('#offlineCustomerResults .mini-btn', el => el.textContent), '重试查询');
+    await page.evaluate(() => { window.fetch = window.searchFetch; });
+    await page.click('#offlineCustomerResults .mini-btn');
+    await page.waitForFunction(() => offlineProfiles.length === 1 && document.querySelectorAll('#offlineCustomerResults .offline-customer-choice').length === 1);
+    assert.equal(await page.$eval('#offlineCustomerResults .offline-customer-choice span', el => el.textContent), await page.evaluate(profile => [profile.name, profile.phone, profile.memberNo].join(' · '), await page.evaluate(() => offlineProfiles[0])));
+    await page.click('#offlineCustomerResults .offline-customer-choice .mini-btn');
+    await page.waitForFunction(() => offlineFormView.selectedText.startsWith('已选择：'));
+    assert.equal(await page.evaluate(() => document.getElementById('offlineCustomerResults').textContent), await page.evaluate(() => offlineFormView.selectedText));
+    await page.select('#offlineItemRows .offline-product-row select', await page.evaluate(() => offlineProducts[0].id));
+    await typeInto('#offlineItemRows .offline-product-row input', '2');
+    assert.equal(await page.$eval('#offlineTotal', el => el.textContent), '预计应付：¥' + (await page.evaluate(() => offlineProducts[0].priceFen * 2 / 100)).toFixed(2));
+    await page.select('#offlinePickupType', 'home');
+    assert.equal(await page.$eval('#offlineDeliveryWrap', el => el.classList.contains('hidden')), false, 'home pickup reveals delivery fee');
+    assert.equal(await page.$eval('#offlineAddressPickerWrap', el => el.classList.contains('hidden')), false, 'selected profile reveals address book picker');
+    await typeInto('#offlineDeliveryFen', '0');
+    for (const [id, value] of Object.entries({ offlineContact: '验收联系人', offlinePhone: '13800000003', offlineRegion: '北京', offlineDetail: '浏览器验收地址', offlineRemark: '草稿恢复验证' })) await typeInto('#' + id, value);
+    assert.equal(await page.$eval('#offlineDeliveryFen', el => el.value), '0');
+    await page.click('#offlineSlotDays .offline-slot-option:nth-child(2)');
+    await page.click('#offlineSlotTimes .offline-slot-option[data-slot-time="13:00-15:00"]');
+    const tomorrow = await page.evaluate(() => offlineSlotDays()[1].value);
+    assert.equal(await page.$eval('#offlinePickupSlot', el => el.value), tomorrow + ' 13:00-15:00');
+    assert.equal(await page.$eval('#offlineSlotDays .offline-slot-option.active', el => el.dataset.slotDay + '/' + el.getAttribute('aria-pressed')), tomorrow + '/true');
     assert.match(await page.$eval('#offlinePickupSlot', el => el.value), /^\d{4}-\d{2}-\d{2} 13:00-15:00$/);
     assert.equal(await page.evaluate(() => [...document.querySelectorAll('#offlineSlotTimes .offline-slot-option.active')].map(button => button.dataset.slotTime).join('')), '13:00-15:00');
     await page.waitForSelector('#offlineProfileAddressSelect');
@@ -58,10 +78,8 @@ async function main() {
     assert.equal(await page.$eval('#offlineContact', el => el.value), '测试顾客');
     assert.equal(await page.$eval('#offlineRegion', el => el.value), '北京朝阳区');
     assert.equal(await page.$eval('#offlineDetail', el => el.value), '测试路1号');
-    await page.evaluate(() => {
-      const fields = { offlineContact: '验收联系人', offlinePhone: '13800000003', offlineRegion: '北京', offlineDetail: '浏览器验收地址' };
-      Object.entries(fields).forEach(([id, value]) => document.getElementById(id).value = value); persistOfflineDraft();
-    });
+    for (const [id, value] of Object.entries({ offlineContact: '验收联系人', offlinePhone: '13800000003', offlineRegion: '北京', offlineDetail: '浏览器验收地址' })) await typeInto('#' + id, value);
+    assert.match(await page.$eval('#offlineTotal', el => el.textContent), /^预计应付：¥\d/);
     const originalProduct = await page.$eval('#offlineItemRows select', el => el.value);
     await page.reload({ waitUntil: 'networkidle0' });
     await page.waitForFunction(() => offlineProducts.length > 0);
@@ -84,6 +102,10 @@ async function main() {
     const pending = await page.evaluate(() => JSON.parse(localStorage.getItem(OFFLINE_DRAFT_KEY)));
     assert.ok(pending.key); assert.equal(pending.payload.items[0].productId, originalProduct);
     assert.equal(await page.$eval('#offlineRemark', el => el.disabled), true);
+    // 锁定态：除提交/放弃两个按钮外，表单内全部控件禁用；提交按钮文案为重试原请求。
+    assert.deepEqual(await page.$$eval('.offline-order-card input, .offline-order-card select, .offline-order-card textarea, .offline-order-card button', els => els.filter(el => !['createOfflineOrderBtn', 'resetOfflineDraftBtn'].includes(el.id) && !el.disabled).map(el => el.id || el.textContent)), []);
+    assert.deepEqual(await page.$eval('#createOfflineOrderBtn', el => [el.disabled, el.textContent]), [false, '重试原请求']);
+    assert.equal(await page.$eval('#resetOfflineDraftBtn', el => el.hidden), false);
     await page.reload({ waitUntil: 'networkidle0' });
     await page.waitForFunction(() => offlineProducts.length > 0);
     assert.equal(await page.evaluate(() => offlineRequestKey), pending.key);
@@ -553,16 +575,71 @@ async function main() {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Order list horizontal overflow at 390px');
     await page.setViewport({ width: 1280, height: 1000 });
     // 确定的服务端拒绝应解锁草稿，允许用户修正。
+    await page.evaluate(() => { selectedOfflineProfile = { id: 'missing-profile', status: 'active', name: '不可用档案' }; });
+    await page.select('#offlineItemRows .offline-product-row select', await page.evaluate(() => offlineProducts[0].id));
     await page.evaluate(() => {
-      selectedOfflineProfile = { id: 'missing-profile', status: 'active', name: '不可用档案' };
-      const row = document.querySelector('#offlineItemRows .offline-product-row'); row.querySelector('select').value = offlineProducts[0].id;
       window.originalFetch = window.fetch;
       window.fetch = (url, options) => String(url).endsWith('/staff/orders/offline') ? Promise.resolve(new Response(JSON.stringify({ message: '档案已停用' }), { status: 404 })) : window.originalFetch(url, options);
     });
     await page.evaluate(() => createOfflineOrder());
     assert.equal(await page.evaluate(() => offlineRequestKey), null);
     assert.equal(await page.$eval('#offlineRemark', el => el.disabled), false);
+    assert.equal(await page.$eval('#createOfflineOrderBtn', el => [el.disabled, el.textContent].join()), [false, '创建待支付订单'].join());
+    assert.equal(await page.$eval('#resetOfflineDraftBtn', el => el.hidden), true);
     await page.evaluate(() => { window.fetch = window.originalFetch; });
+    // React 线下代录表单：行契约、受控改动即时持久化、真实点击移除/添加行、100 行上限、地址簿失败/为空/重试/默认地址回填。
+    await page.evaluate(() => { document.querySelector('.offline-order-card').open = true; });
+    assert.equal(await page.$eval('#offlineItemRows .offline-product-row', row => [row.children.length, row.children[0].tagName, row.children[0].options.length, row.children[1].type, row.children[1].value, row.children[2].className].join()), '3,SELECT,' + (await page.evaluate(() => offlineProducts.length + 1)) + ',number,1,mini-btn');
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem(OFFLINE_DRAFT_KEY)).items[0].productId), await page.evaluate(() => offlineProducts[0].id));
+    await page.click('#offlineItemRows .offline-product-row .mini-btn');
+    await page.waitForFunction(() => offlineFormView.items.length === 0 && document.querySelectorAll('#offlineItemRows .offline-product-row').length === 0);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem(OFFLINE_DRAFT_KEY)).items.length), 0);
+    await page.click('::-p-text(＋ 添加商品)');
+    await page.waitForFunction(() => offlineFormView.items.length === 1 && document.querySelectorAll('#offlineItemRows .offline-product-row').length === 1);
+    assert.equal(await page.$eval('#offlineItemRows .offline-product-row input', el => el.value), '1');
+    await page.evaluate(() => { for (let i = 0; i < 120; i++) addOfflineItemRow(); });
+    assert.equal(await page.evaluate(() => offlineFormView.items.length), 100);
+    await page.waitForFunction(() => document.querySelectorAll('#offlineItemRows .offline-product-row').length === 100);
+    assert.equal(await page.$eval('#msg', el => el.textContent), '每单最多 100 项商品');
+    await page.evaluate(() => { while (offlineFormView.items.length > 1) removeOfflineItemRow(1); });
+    assert.equal(await page.evaluate(() => [offlineFormView.items.length, document.querySelectorAll('#offlineItemRows .offline-product-row').length].join()), '1,1');
+    await page.evaluate(() => {
+      window.addressFetch = window.fetch; window.addressMode = 'error';
+      window.fetch = (url, options) => /\/addresses$/.test(String(url))
+        ? Promise.resolve(new Response(JSON.stringify(window.addressMode === 'error' ? { message: '模拟地址簿不可用' } : window.addressMode === 'empty' ? [] : [
+          { id: 'addr-a', contact: '张三', phone: '13800000009', region: '北京', detail: '甲路', isDefault: true },
+          { id: 'addr-b', contact: '李四', phone: '13800000008', region: '上海', detail: '乙路', isDefault: false },
+        ]), { status: window.addressMode === 'error' ? 503 : 200, headers: { 'Content-Type': 'application/json' } }))
+        : window.addressFetch(url, options);
+    });
+    await page.select('#offlinePickupType', 'home');
+    // 前面经过两次 reload，经典状态 offlineProfiles 已清空：重新真实查询并点“选择”。
+    await typeInto('#offlineCustomerQuery', '13800000001');
+    await page.click('#offlineCustomerSearchBtn');
+    await page.waitForFunction(() => document.querySelectorAll('#offlineCustomerResults .offline-customer-choice').length === 1);
+    await page.click('#offlineCustomerResults .offline-customer-choice .mini-btn');
+    await page.waitForFunction(() => offlineFormView.address.phase === 'error');
+    assert.equal(await page.$eval('#offlineProfileAddressPicker', el => el.textContent), '地址簿加载失败：模拟地址簿不可用 重试');
+    await page.waitForSelector('#offlineProfileAddressPicker .mini-btn'); await page.click('#offlineProfileAddressPicker .mini-btn');
+    await page.waitForFunction(() => offlineFormView.address.phase === 'loading');
+    await page.waitForFunction(() => offlineFormView.address.phase === 'error');
+    await page.evaluate(() => { window.addressMode = 'empty'; });
+    await page.waitForSelector('#offlineProfileAddressPicker .mini-btn'); await page.click('#offlineProfileAddressPicker .mini-btn');
+    await page.waitForFunction(() => offlineFormView.address.phase === 'empty');
+    assert.equal(await page.$eval('#offlineProfileAddressPicker', el => el.textContent), '该档案暂无地址，请在下方手工填写。');
+    // 为空态没有重试按钮（原设计）：直接重新加载地址簿。
+    await page.evaluate(() => { window.addressMode = 'full'; loadOfflineProfileAddressOptions(selectedOfflineProfile.id); });
+    await page.waitForFunction(() => offlineFormView.address.phase === 'ready' && document.getElementById('offlineProfileAddressSelect'));
+    // 四个字段为空时自动套用默认地址，下拉同步显示默认项。
+    assert.deepEqual(await page.evaluate(() => ['offlineContact', 'offlinePhone', 'offlineRegion', 'offlineDetail'].map(id => document.getElementById(id).value)), ['张三', '13800000009', '北京', '甲路']);
+    assert.equal(await page.$eval('#offlineProfileAddressSelect', el => [el.options.length, el.value, el.options[2].textContent].join('|')), '3|addr-a|李四 · 13800000008 · 上海 乙路');
+    await page.select('#offlineProfileAddressSelect', 'addr-b');
+    assert.deepEqual(await page.evaluate(() => ['offlineContact', 'offlineRegion', 'offlineDetail'].map(id => document.getElementById(id).value)), ['李四', '上海', '乙路']);
+    assert.deepEqual(await page.evaluate(() => { const d = JSON.parse(localStorage.getItem(OFFLINE_DRAFT_KEY)); return [d.contact, d.detail]; }), ['李四', '乙路']);
+    await page.select('#offlinePickupType', 'store');
+    assert.equal(await page.$eval('#offlineAddressPickerWrap', el => el.classList.contains('hidden')), true, 'store pickup hides the address picker');
+    assert.equal(await page.$eval('#offlineSlotWrap', el => el.classList.contains('hidden')), true, 'store pickup hides the slot picker');
+    await page.evaluate(() => { window.fetch = window.addressFetch; });
     await page.evaluate(() => { document.querySelector('.offline-order-card').open = true; });
     for (const width of [1280, 390]) {
       await page.setViewport({ width, height: 1000 });
@@ -713,11 +790,12 @@ async function main() {
     assert.ok(ledgerDimensions.scroll <= ledgerDimensions.view + 1, `Online ledger horizontal overflow: ${JSON.stringify(ledgerDimensions)}`);
     await page.setViewport({ width: 1280, height: 1000 });
     await page.evaluate(() => { window.fetch = window.originalLedgerFetch; });
-    await page.evaluate(phone => { window.fetch = window.originalFetch; switchTab('order'); document.getElementById('offlineCustomerQuery').value = phone; }, profilePhone);
+    await page.evaluate(() => { window.fetch = window.originalFetch; switchTab('order'); });
+    await typeInto('#offlineCustomerQuery', profilePhone);
     await page.evaluate(() => searchOfflineCustomers());
     assert.equal(await page.evaluate(() => offlineProfiles.length), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: tab pages parsed inside main and rendered at the top when switching (catalog/ext/member/content/team/stats/marketing/redeem), PASS: React garment entry form (controlled inputs persist drafts, add/remove rows, 50-row cap, photo upload failure/success/remove, controls disabled while saving, double submit sends once), React exception panel (form wired to legacy submit, remount with server values, read-only/loading/error states, close clears DOM), React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order status tabs and bulk toolbar (11-tab contract, real click switches filters and highlight, closed tab, type filter resets status, select-all click, controlled target kept across reload, empty target/selection/declined confirm send nothing, busy disables and blocks resubmit, one real transition request), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
+    console.log('PASS: tab pages parsed inside main and rendered at the top when switching (catalog/ext/member/content/team/stats/marketing/redeem), PASS: React offline order form (controlled fields, customer search error/retry/select, slot picker clicks, row add/remove and 100-row cap, address book error/empty/retry/default autofill, all controls locked while a request is pending), PASS: React garment entry form (controlled inputs persist drafts, add/remove rows, 50-row cap, photo upload failure/success/remove, controls disabled while saving, double submit sends once), React exception panel (form wired to legacy submit, remount with server values, read-only/loading/error states, close clears DOM), React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order status tabs and bulk toolbar (11-tab contract, real click switches filters and highlight, closed tab, type filter resets status, select-all click, controlled target kept across reload, empty target/selection/declined confirm send nothing, busy disables and blocks resubmit, one real transition request), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
   } finally { if (browser.connected) await browser.close().catch(error => console.error('Browser cleanup:', error.message)); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
