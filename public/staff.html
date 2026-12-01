@@ -723,11 +723,7 @@
     </div>
     <div class="member-workspace hidden" id="memberWorkspaceRules">
       <div class="member-domain-intro rules"><span class="member-domain-icon">规</span><div><h3>会员规则与客群标签</h3><p>等级、积分仅作用于线上会员；标签用于服务分群，不改变身份、余额、等级或历史订单。</p></div><span class="member-state-tag">独立配置</span></div>
-      <div class="member-two-column">
-      <div class="card"><div class="member-card-title"><h3>线上等级规则</h3><span class="member-domain-label">线上</span></div><p class="member-field-note">近 12 个月累计已支付消费、单次储值或门店已设等级取最高。</p><div id="levelConfig"><div class="coupon-meta">加载中…</div></div><button class="btn-gold" onclick="saveMemberLevels()">保存等级配置</button></div>
-      <div class="card"><div class="member-card-title"><h3>线上积分规则</h3><span class="member-domain-label">线上</span></div><div id="pointsRuleNow" class="coupon-meta"></div><label>消费送积分</label><div class="member-point-rule"><span>每消费</span><input id="prYuan" type="number" min="1" step="1" aria-label="消费金额"><span>元 =</span><input id="prPoints" type="number" min="1" step="1" aria-label="获得积分"><span>积分</span></div><p class="member-field-note">最终积分 = 基础积分 × 当前等级倍率，向下取整。</p><div id="levelPointsTable"></div><button class="btn-primary" onclick="savePointsRule()">保存积分规则</button></div>
-      </div>
-      <div class="card" id="customerTagsCard"><div class="member-card-title"><div><h3>客群标签</h3><p class="member-field-note">供档案筛选与服务分群；停用保留历史，不提供硬删除。</p></div><span class="member-domain-label">服务维度</span></div><div class="member-search-row"><input id="tagGroupName" maxlength="40" placeholder="新标签组名称"><button class="btn-primary" type="button" onclick="createCustomerTagGroup()">新增标签组</button></div><div id="customerTagGroups" aria-live="polite"><div class="coupon-meta">加载中…</div></div></div>
+      <div id="memberRulesMount"></div>
     </div>
   </div>
 
@@ -930,6 +926,7 @@
 <script type="module" src="staff-components/order-toolbar.js"></script>
 <script type="module" src="staff-components/offline-order-form.js"></script>
 <script type="module" src="staff-components/member-queries.js"></script>
+<script type="module" src="staff-components/member-rules.js"></script>
 <script type="module" src="staff-components/stats-report.js"></script>
 <script type="module" src="staff-components/garment-queue.js"></script>
 <script type="module" src="staff-components/order-detail.js"></script>
@@ -2546,6 +2543,18 @@ async function grantMember() {
 
 /* ---------- 会员等级、积分倍率与会员日配置 ---------- */
 let memberLevels = [];
+/** 规则工作区（等级 / 积分规则 / 客群标签）由 React（staff-ui/member-rules.jsx）渲染：表单为受控控件，
+ * 请求与校验仍在这里。levelEdits 以 "序号:字段" 记录未保存的原始输入；tagGroups 为 null 表示标签尚未加载。 */
+let rulesView = {
+  levelPhase: 'loading', levelMessage: '', levels: null, levelEdits: {},
+  pointsRuleText: '', prYuan: '', prPoints: '',
+  tagInput: '', tagError: '', tagGroups: null,
+};
+function publishRules(patch = {}) {
+  rulesView = { ...rulesView, ...patch };
+  window.dispatchEvent(new CustomEvent('jf:member-rules', { detail: rulesView }));
+}
+function updateRulesField(id, value) { publishRules({ [id]: value }); }
 const LEVEL_FIELDS = [
   ['pointsMultiplier', '积分倍率'],
   ['freePickup', '免费取送'], ['priority', '优先洗护'],
@@ -2721,20 +2730,19 @@ async function submitProfileRecharge(profileId, name, memberNo) {
 }
 
 async function loadCustomerTags() {
-  const box = document.getElementById('customerTagGroups');
   try {
     const res = await fetch(`${API}/staff/customer-tags?includeDisabled=true`, { headers: headers() });
     const data = await res.json(); if (!res.ok) throw new Error(data.message || '标签加载失败');
     customerTagGroups = data || [];
     const active = customerTagGroups.filter(g => g.status === 'active');
     document.getElementById('profileTagFilter').innerHTML = '<option value="">全部标签</option>' + active.flatMap(g => (g.tags || []).filter(t => t.status === 'active').map(t => `<option value="${esc(t.id)}">${esc(g.name)} · ${esc(t.name)}</option>`)).join('');
-    box.innerHTML = customerTagGroups.length ? customerTagGroups.map(g => `<section class="customer-tag-group" style="padding:12px 0;border-top:1px solid #eee"><div class="ext-row"><strong>${esc(g.name)}${g.status === 'active' ? '' : '（已停用）'}</strong><button class="mini-btn" type="button" onclick="addCustomerTag('${esc(g.id)}')" ${g.status !== 'active' ? 'disabled' : ''}>新增标签</button><button class="mini-btn" type="button" onclick="toggleCustomerTagGroup('${esc(g.id)}','${g.status}')">${g.status === 'active' ? '停用分组' : '启用分组'}</button></div><div class="ext-row" style="flex-wrap:wrap;margin-top:8px">${(g.tags || []).map(t => `<button class="mini-btn" type="button" style="border-color:${esc(t.color)};color:${esc(t.color)}" onclick="editCustomerTag('${esc(t.id)}','${esc(t.name)}','${esc(t.color)}','${t.status}')">${esc(t.name)}${t.status === 'active' ? '' : '（停用）'}</button>`).join('') || '<span class="coupon-meta">暂无标签</span>'}</div></section>`).join('') : '<div class="coupon-meta">尚无标签组，请先新增一个。</div>';
-  } catch (e) { box.textContent = e.message || '标签加载失败'; }
+    publishRules({ tagGroups: customerTagGroups, tagError: '' });
+  } catch (e) { publishRules({ tagError: e.message || '标签加载失败' }); }
 }
 async function createCustomerTagGroup() {
-  const input = document.getElementById('tagGroupName'); const name = input.value.trim();
+  const name = rulesView.tagInput.trim();
   if (!name) return toast('请输入标签组名称', false);
-  try { const res = await fetch(`${API}/staff/customer-tags/groups`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '新增失败'); input.value = ''; await loadCustomerTags(); toast('标签组已创建', true); }
+  try { const res = await fetch(`${API}/staff/customer-tags/groups`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '新增失败'); publishRules({ tagInput: '' }); await loadCustomerTags(); toast('标签组已创建', true); }
   catch (e) { toast(e.message || '新增失败', false); }
 }
 async function addCustomerTag(groupId) {
@@ -2849,24 +2857,21 @@ async function loadMemberLevels() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || '加载会员配置失败');
     memberLevels = data;
-    document.getElementById('levelConfig').innerHTML = data.map((l, i) =>
-      `<section class="level-config"><div><h4>${esc(l.name)}</h4>` +
-      `<label>近12个月累计消费门槛（元）</label><input data-level="${i}" data-key="spendThresholdFen" data-money="1" type="number" min="0" step="1" value="${l.spendThresholdFen / 100}">` +
-      `<label>单次储值门槛（元）</label><input data-level="${i}" data-key="rechargeThresholdFen" data-money="1" type="number" min="0" step="1" value="${l.rechargeThresholdFen / 100}"></div><div>` +
-      LEVEL_FIELDS.map(([key, label]) => `<label>${label}</label><input data-level="${i}" data-key="${key}" type="${key === 'pointsMultiplier' ? 'number' : 'text'}" ${key === 'pointsMultiplier' ? 'min="0.01" step="0.1"' : 'maxlength="200"'} value="${esc(l[key])}">`).join('') +
-      `<label>专属客服</label><div class="check-line"><input data-level="${i}" data-key="concierge" type="checkbox" ${l.concierge ? 'checked' : ''}><span>金卡 / 黑金可用</span></div></div></section>`
-    ).join('');
-    document.getElementById('levelPointsTable').innerHTML = '<table class="level-points"><tr><th>等级</th><th>基础积分</th><th>倍率</th></tr>' +
-      data.map(l => `<tr><td>${esc(l.name)}</td><td>按上方消费金额规则</td><td>${l.pointsMultiplier}倍</td></tr>`).join('') + '</table>';
-  } catch (e) { document.getElementById('levelConfig').textContent = e.message; }
+    publishRules({ levelPhase: 'ready', levelMessage: '', levels: data, levelEdits: {} });
+  } catch (e) { publishRules({ levelPhase: 'error', levelMessage: e.message }); }
+}
+function updateLevelField(index, key, value) {
+  publishRules({ levelEdits: { ...rulesView.levelEdits, [`${index}:${key}`]: value } });
 }
 async function saveMemberLevels() {
   const levels = memberLevels.map(l => ({ ...l }));
-  document.querySelectorAll('[data-level]').forEach(el => {
-    const l = levels[Number(el.dataset.level)];
-    if (el.type === 'checkbox') l[el.dataset.key] = el.checked;
-    else if (el.dataset.money) l[el.dataset.key] = Math.round(Number(el.value) * 100);
-    else l[el.dataset.key] = el.dataset.key === 'pointsMultiplier' ? Number(el.value) : el.value.trim();
+  Object.entries(rulesView.levelEdits).forEach(([path, value]) => {
+    const [index, key] = path.split(':');
+    const l = levels[Number(index)];
+    if (!l) return;
+    if (key === 'concierge') l[key] = !!value;
+    else if (key === 'spendThresholdFen' || key === 'rechargeThresholdFen') l[key] = Math.round(Number(value) * 100);
+    else l[key] = key === 'pointsMultiplier' ? Number(value) : String(value).trim();
   });
   try {
     const res = await fetch(`${API}/staff/member-levels`, { method: 'PUT', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ levels }) });
@@ -2913,19 +2918,20 @@ async function loadPointsRule() {
     const res = await fetch(`${API}/staff/marketing/points-rule`, { headers: headers() });
     const rule = await res.json();
     if (!res.ok) throw new Error(rule.message || '加载失败');
-    document.getElementById('pointsRuleNow').textContent =
-      `当前规则：每消费 ${(rule.yuanFen / 100).toFixed(0)} 元 = ${rule.points} 积分（不足一档的部分不计）`;
-    document.getElementById('prYuan').value = (rule.yuanFen / 100).toFixed(0);
-    document.getElementById('prPoints').value = rule.points;
+    publishRules({
+      pointsRuleText: `当前规则：每消费 ${(rule.yuanFen / 100).toFixed(0)} 元 = ${rule.points} 积分（不足一档的部分不计）`,
+      prYuan: (rule.yuanFen / 100).toFixed(0),
+      prPoints: String(rule.points)
+    });
   } catch (e) {
-    document.getElementById('pointsRuleNow').textContent = '积分规则加载失败';
+    publishRules({ pointsRuleText: '积分规则加载失败' });
   }
 }
 
 /** 保存积分规则（元 → 分 提交；服务端校验正整数） */
 async function savePointsRule() {
-  const yuan = Number(document.getElementById('prYuan').value);
-  const points = Number(document.getElementById('prPoints').value);
+  const yuan = Number(rulesView.prYuan);
+  const points = Number(rulesView.prPoints);
   if (!Number.isInteger(yuan) || yuan <= 0) return toast('消费金额需为正整数（元）', false);
   if (!Number.isInteger(points) || points <= 0) return toast('积分需为正整数', false);
   if (!confirm(`确认将积分规则调整为：每消费 ${yuan} 元 = ${points} 积分？仅影响之后支付的订单。`)) return;

@@ -265,13 +265,151 @@ async function main() {
     await page.waitForSelector('#storedResult .stored-balance');
     assert.equal(await page.$eval('#storedKey', el => el.value), 'fixture-user');
     await page.evaluate(() => { window.fetch = window.mqRealFetch; window.mqEmpty = false; });
+    // 规则工作区（React member-rules）用浏览器响应夹具验证等级配置、积分规则与客群标签。
+    await page.click('#memberWorkspaceTabsMount [data-member-tab="rules"]');
+    assert.equal(await page.$eval('#memberWorkspaceRules', el => el.classList.contains('hidden')), false);
+    await page.waitForSelector('#levelConfig .level-config');
+    await page.evaluate(() => {
+      window.rwRealFetch = window.fetch; window.rwCalls = []; window.rwErrorOnce = false;
+      window.rwLevels = [
+        { code: 'normal', name: '普通会员', spendThresholdFen: 0, rechargeThresholdFen: 0, pointsMultiplier: 1, freePickup: '', priority: '标准工期', birthday: '生日月双倍积分', concierge: false },
+        { code: 'gold', name: '金卡', spendThresholdFen: 150000, rechargeThresholdFen: 150000, pointsMultiplier: 1.5, freePickup: '满79元免取送费', priority: '48小时优先', birthday: '50元券', concierge: true }
+      ];
+      window.rwRule = { yuanFen: 1000, points: 10 };
+      window.rwTags = [
+        { id: 'g1', name: '旺季 <快衣>', status: 'active', tags: [{ id: 't1', name: '加急', color: '#C0392B', status: 'active' }, { id: 't2', name: '停用标', color: '#888888', status: 'disabled' }] },
+        { id: 'g2', name: '历史组', status: 'disabled', tags: [] }
+      ];
+      const json = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
+      window.fetch = (url, options = {}) => {
+        const parsed = new URL(String(url)); const method = options.method || 'GET'; const p = parsed.pathname;
+        if (!/\/api\/staff\/(member-levels|marketing\/points-rule|customer-tags)/.test(p)) return window.rwRealFetch(url, options);
+        const body = options.body ? JSON.parse(options.body) : null;
+        window.rwCalls.push({ path: p, search: parsed.search, method, body });
+        if (window.rwErrorOnce) { window.rwErrorOnce = false; return json({ message: '专项模拟规则失败' }, 503); }
+        if (p.endsWith('/member-levels')) { if (method === 'PUT') window.rwLevels = body.levels; return json(window.rwLevels); }
+        if (p.endsWith('/points-rule')) { if (method === 'POST') window.rwRule = { yuanFen: body.yuanFen, points: body.points }; return json(window.rwRule); }
+        if (p.endsWith('/customer-tags')) return json(window.rwTags);
+        if (p.endsWith('/groups')) { window.rwTags.push({ id: 'g3', name: body.name, status: 'active', tags: [] }); return json(window.rwTags[window.rwTags.length - 1]); }
+        const group = window.rwTags.find(g => p.includes(`/groups/${g.id}`));
+        if (/\/groups\/[^/]+$/.test(p)) { group.status = body.status; return json(group); }
+        if (/\/tags$/.test(p)) { group.tags.push({ id: `t${group.tags.length + 1}-${group.id}`, name: body.name, color: body.color, status: 'active' }); return json(group); }
+        const tag = window.rwTags.flatMap(g => g.tags).find(t => p.endsWith(`/${t.id}`));
+        if (tag) { Object.assign(tag, body); return json(tag); }
+        return window.rwRealFetch(url, options);
+      };
+      loadMemberLevels(); loadPointsRule(); loadCustomerTags();
+    });
+    await page.waitForFunction(() => document.querySelectorAll('#levelConfig .level-config').length === 2 && document.querySelectorAll('#customerTagGroups .customer-tag-group').length === 2 && document.querySelector('#pointsRuleNow')?.textContent.includes('每消费 10 元'));
+    const rwCalls = () => page.evaluate(() => window.rwCalls.splice(0));
+    const rulesType = async (selector, text) => { await page.$eval(selector, el => el.select()); await page.type(selector, text); };
+    const POINTS_RULE = '#memberRulesMount > .member-two-column > .card:nth-child(2)';
+    assert.deepEqual(await page.$$eval('#memberRulesMount > *', nodes => nodes.map(node => node.className + (node.id ? '#' + node.id : ''))), ['member-two-column', 'card#customerTagsCard']);
+    assert.deepEqual(await page.$$eval('#levelConfig .level-config', rows => rows.map(row => [...row.querySelectorAll('input')].map(input => [input.dataset.level, input.dataset.key, input.type, input.dataset.money || '', input.value, input.type === 'checkbox' ? input.checked : '']))), [
+      [['0', 'spendThresholdFen', 'number', '1', '0', ''], ['0', 'rechargeThresholdFen', 'number', '1', '0', ''], ['0', 'pointsMultiplier', 'number', '', '1', ''], ['0', 'freePickup', 'text', '', '', ''], ['0', 'priority', 'text', '', '标准工期', ''], ['0', 'birthday', 'text', '', '生日月双倍积分', ''], ['0', 'concierge', 'checkbox', '', 'on', false]],
+      [['1', 'spendThresholdFen', 'number', '1', '1500', ''], ['1', 'rechargeThresholdFen', 'number', '1', '1500', ''], ['1', 'pointsMultiplier', 'number', '', '1.5', ''], ['1', 'freePickup', 'text', '', '满79元免取送费', ''], ['1', 'priority', 'text', '', '48小时优先', ''], ['1', 'birthday', 'text', '', '50元券', ''], ['1', 'concierge', 'checkbox', '', 'on', true]]
+    ]);
+    assert.deepEqual(await page.$$eval('#levelPointsTable tr', rows => rows.map(row => [...row.children].map(cell => cell.textContent))), [['等级', '基础积分', '倍率'], ['普通会员', '按上方消费金额规则', '1倍'], ['金卡', '按上方消费金额规则', '1.5倍']]);
+    assert.equal(await page.$eval('#pointsRuleNow', el => el.textContent), '当前规则：每消费 10 元 = 10 积分（不足一档的部分不计）');
+    assert.deepEqual(await page.evaluate(() => [document.querySelector('#prYuan').value, document.querySelector('#prPoints').value]), ['10', '10']);
+    assert.deepEqual(await page.$$eval('#customerTagGroups .customer-tag-group strong', nodes => nodes.map(node => node.textContent)), ['旺季 <快衣>', '历史组（已停用）']);
+    assert.equal(await page.$('#customerTagGroups 快衣'), null);
+    assert.equal(await page.$eval('#customerTagGroups .customer-tag-group:nth-child(1) .ext-row button:nth-of-type(1)', el => el.disabled), false);
+    assert.equal(await page.$eval('#customerTagGroups .customer-tag-group:nth-child(2) .ext-row button:nth-of-type(1)', el => el.disabled), true);
+    assert.equal(await page.$eval('#customerTagGroups .customer-tag-group:nth-child(2) .ext-row button:nth-of-type(2)', el => el.textContent), '启用分组');
+    assert.deepEqual(await page.$$eval('#customerTagGroups .customer-tag-group:nth-child(1) .ext-row:nth-child(2) button', nodes => nodes.map(node => [node.textContent, node.style.color, node.style.borderColor])), [['加急', 'rgb(192, 57, 43)', 'rgb(192, 57, 43)'], ['停用标（停用）', 'rgb(136, 136, 136)', 'rgb(136, 136, 136)']]);
+    assert.equal(await page.$eval('#customerTagGroups .customer-tag-group:nth-child(2) .ext-row:nth-child(2)', el => el.textContent), '暂无标签');
+    assert.deepEqual(await page.$$eval('#profileTagFilter option', nodes => nodes.map(node => node.textContent)), ['全部标签', '旺季 <快衣> · 加急']);
+    assert.deepEqual(await rwCalls(), [
+      { path: '/api/staff/member-levels', search: '', method: 'GET', body: null },
+      { path: '/api/staff/marketing/points-rule', search: '', method: 'GET', body: null },
+      { path: '/api/staff/customer-tags', search: '?includeDisabled=true', method: 'GET', body: null }
+    ]);
+    // 等级配置：受控编辑记录在 levelEdits，保存时按原规则换算（元→分、倍率转数字、文本 trim、勾选布尔），其余字段原样回传。
+    await rulesType('#levelConfig [data-level="1"][data-key="spendThresholdFen"]', '1200');
+    await rulesType('#levelConfig [data-level="1"][data-key="freePickup"]', ' 每月2次 ');
+    await page.click('#levelConfig [data-level="0"][data-key="concierge"]');
+    await page.waitForFunction(() => document.querySelector('#levelConfig [data-level="0"][data-key="concierge"]').checked && document.querySelector('#levelConfig [data-level="1"][data-key="spendThresholdFen"]').value === '1200');
+    assert.deepEqual(await page.evaluate(() => rulesView.levelEdits), { '1:spendThresholdFen': '1200', '1:freePickup': ' 每月2次 ', '0:concierge': true });
+    await page.click('#memberRulesMount .btn-gold');
+    await page.waitForFunction(() => document.querySelector('#msg')?.textContent === '会员配置已保存，小程序同步生效' && document.querySelector('#levelConfig [data-level="1"][data-key="spendThresholdFen"]').value === '1200');
+    const levelSave = (await rwCalls()).filter(call => call.method === 'PUT');
+    assert.equal(levelSave.length, 1);
+    assert.deepEqual(levelSave[0], { path: '/api/staff/member-levels', search: '', method: 'PUT', body: { levels: [
+      { code: 'normal', name: '普通会员', spendThresholdFen: 0, rechargeThresholdFen: 0, pointsMultiplier: 1, freePickup: '', priority: '标准工期', birthday: '生日月双倍积分', concierge: true },
+      { code: 'gold', name: '金卡', spendThresholdFen: 120000, rechargeThresholdFen: 150000, pointsMultiplier: 1.5, freePickup: '每月2次', priority: '48小时优先', birthday: '50元券', concierge: true }
+    ] } });
+    await page.waitForFunction(() => document.querySelector('#levelConfig [data-level="1"][data-key="freePickup"]').value === '每月2次');
+    assert.deepEqual(await page.evaluate(() => rulesView.levelEdits), {});
+    await rwCalls();
+    // 等级加载失败：只显示错误文案，倍率表保留旧值；恢复后表单回来。
+    await page.evaluate(async () => { window.rwErrorOnce = true; await loadMemberLevels(); });
+    assert.equal(await page.$eval('#levelConfig', el => el.textContent), '专项模拟规则失败');
+    assert.equal(await page.$$eval('#levelConfig input', nodes => nodes.length), 0);
+    assert.equal(await page.$$eval('#levelPointsTable tr', rows => rows.length), 3);
+    await page.evaluate(() => loadMemberLevels());
+    await page.waitForSelector('#levelConfig .level-config:nth-child(2)');
+    assert.deepEqual(await rwCalls(), ['GET', 'GET'].map(method => ({ path: '/api/staff/member-levels', search: '', method, body: null })));
+    // 积分规则：非正整数不发请求；保存经 confirm，元→分提交；加载失败保留已填值。
+    await rulesType('#prYuan', '1.5'); await page.click(`${POINTS_RULE} .btn-primary`);
+    assert.equal(await msg(), '消费金额需为正整数（元）');
+    await rulesType('#prYuan', '20'); await rulesType('#prPoints', '0'); await page.click(`${POINTS_RULE} .btn-primary`);
+    assert.equal(await msg(), '积分需为正整数');
+    assert.deepEqual(await rwCalls(), []);
+    await rulesType('#prPoints', '25'); await page.click(`${POINTS_RULE} .btn-primary`);
+    await page.waitForFunction(() => document.querySelector('#pointsRuleNow')?.textContent === '当前规则：每消费 20 元 = 25 积分（不足一档的部分不计）');
+    assert.deepEqual(await rwCalls(), [
+      { path: '/api/staff/marketing/points-rule', search: '', method: 'POST', body: { yuanFen: 2000, points: 25 } },
+      { path: '/api/staff/marketing/points-rule', search: '', method: 'GET', body: null }
+    ]);
+    assert.equal(await msg(), '积分规则已保存');
+    await page.evaluate(async () => { window.rwErrorOnce = true; await loadPointsRule(); });
+    assert.equal(await page.$eval('#pointsRuleNow', el => el.textContent), '积分规则加载失败');
+    assert.equal(await page.$eval('#prYuan', el => el.value), '20');
+    await rwCalls();
+    // 客群标签：空名称不发请求；新增后清空输入；停用分组经 confirm；标签编辑经 prompt/confirm；筛选下拉同步。
+    await page.click('#customerTagsCard .member-search-row .btn-primary');
+    assert.equal(await msg(), '请输入标签组名称');
+    assert.deepEqual(await rwCalls(), []);
+    await page.type('#tagGroupName', '新组');
+    await page.click('#customerTagsCard .member-search-row .btn-primary');
+    await page.waitForFunction(() => [...document.querySelectorAll('#customerTagGroups .customer-tag-group strong')].map(node => node.textContent).join('|') === '旺季 <快衣>|历史组（已停用）|新组');
+    assert.equal(await page.$eval('#tagGroupName', el => el.value), '');
+    assert.deepEqual(await rwCalls(), [
+      { path: '/api/staff/customer-tags/groups', search: '', method: 'POST', body: { name: '新组' } },
+      { path: '/api/staff/customer-tags', search: '?includeDisabled=true', method: 'GET', body: null }
+    ]);
+    assert.equal(await msg(), '标签组已创建');
+    const GROUP1 = '#customerTagGroups .customer-tag-group:nth-child(1)';
+    await page.click(`${GROUP1} .ext-row button:nth-of-type(1)`);
+    assert.deepEqual(await rwCalls(), []);
+    await page.click(`${GROUP1} .ext-row:nth-child(2) button:nth-of-type(1)`);
+    await page.waitForFunction(() => document.querySelector('#customerTagGroups .customer-tag-group:nth-child(1) .ext-row:nth-child(2) button:nth-of-type(1)')?.textContent === '加急（停用）');
+    // prompt 被自动接受返回空串（= 名称 / 颜色不修改），confirm 接受 → 状态翻转。
+    assert.deepEqual((await rwCalls()).filter(call => call.method === 'PATCH'), [{ path: '/api/staff/customer-tags/t1', search: '', method: 'PATCH', body: { status: 'disabled' } }]);
+    await page.click(`${GROUP1} .ext-row button:nth-of-type(2)`);
+    await page.waitForFunction(() => document.querySelector('#customerTagGroups .customer-tag-group:nth-child(1) strong')?.textContent === '旺季 <快衣>（已停用）');
+    assert.equal(await page.$eval(`${GROUP1} .ext-row button:nth-of-type(1)`, el => el.disabled), true);
+    assert.deepEqual(await page.$$eval('#profileTagFilter option', nodes => nodes.map(node => node.textContent)), ['全部标签']);
+    assert.deepEqual(await rwCalls(), [
+      { path: '/api/staff/customer-tags/groups/g1', search: '', method: 'PATCH', body: { status: 'disabled' } },
+      { path: '/api/staff/customer-tags', search: '?includeDisabled=true', method: 'GET', body: null }
+    ]);
+    assert.equal(await msg(), '分组状态已更新');
+    // 标签加载失败：只显示错误文案；恢复后列表回来。
+    await page.evaluate(async () => { window.rwErrorOnce = true; await loadCustomerTags(); });
+    assert.equal(await page.$eval('#customerTagGroups', el => el.textContent), '专项模拟规则失败');
+    assert.equal(await page.$$eval('#customerTagGroups .customer-tag-group', nodes => nodes.length), 0);
+    await page.evaluate(() => loadCustomerTags());
+    await page.waitForFunction(() => document.querySelectorAll('#customerTagGroups .customer-tag-group').length === 3);
+    await page.evaluate(() => { window.fetch = window.rwRealFetch; });
     for (const width of [1440, 390]) {
       await page.setViewport({ width, height: 1000 });
       const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, view: innerWidth }));
       assert.ok(dimensions.scroll <= dimensions.view + 1, `Horizontal overflow at ${width}: ${JSON.stringify(dimensions)}`);
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: member workspaces, profile create/detail/edit, address form validation/create/edit/default/delete, online directory fixture filtering/pagination/detail/escaping/retry, online query panels (membership grant, stored balance/issue, points records, recharge flows, empty/failure states, controlled inputs), status filter, offline balance, rules, 1440px/390px responsive layout and no contact-request UI.');
+    console.log('PASS: member workspaces, profile create/detail/edit, address form validation/create/edit/default/delete, online directory fixture filtering/pagination/detail/escaping/retry, online query panels (membership grant, stored balance/issue, points records, recharge flows, empty/failure states, controlled inputs), rules workspace fixture (level config editing/saving/load failure, points rule validation/saving/load failure, customer tag groups create/toggle/edit/load failure and filter sync), status filter, offline balance, rules, 1440px/390px responsive layout and no contact-request UI.');
   } finally { await browser.close(); }
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

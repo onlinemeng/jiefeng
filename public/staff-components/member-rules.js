@@ -1,0 +1,41 @@
+import { c as p, R as e } from "./styles-BFnsTFwN.mjs";
+import { c as m } from "./kit-DJVx03Zq.mjs";
+const d = [["pointsMultiplier", "积分倍率"], ["freePickup", "免费取送"], ["priority", "优先洗护"], ["birthday", "生日礼"]], E = [["spendThresholdFen", "近12个月累计消费门槛（元）"], ["rechargeThresholdFen", "单次储值门槛（元）"]], u = (t, l) => m("updateRulesField", "jf:member-rules-field", t, l);
+function b() {
+  const [t, l] = e.useState(null);
+  return e.useEffect(() => {
+    const c = (n) => l(n.detail);
+    return window.addEventListener("jf:member-rules", c), typeof window.publishRules == "function" && window.publishRules(), () => window.removeEventListener("jf:member-rules", c);
+  }, []), t;
+}
+function g({ text: t = "线上" }) {
+  return /* @__PURE__ */ e.createElement("span", { className: "member-domain-label" }, t);
+}
+function o({ title: t, note: l, label: c }) {
+  return /* @__PURE__ */ e.createElement("div", { className: "member-card-title" }, l ? /* @__PURE__ */ e.createElement("div", null, /* @__PURE__ */ e.createElement("h3", null, t), /* @__PURE__ */ e.createElement("p", { className: "member-field-note" }, l)) : /* @__PURE__ */ e.createElement("h3", null, t), /* @__PURE__ */ e.createElement(g, { text: c }));
+}
+function v({ view: t }) {
+  const l = (n, r, a) => t.levelEdits[`${n}:${r}`] ?? a, c = (n, r) => (a) => m("updateLevelField", "jf:member-rules-level-field", n, r, a.currentTarget.type === "checkbox" ? a.currentTarget.checked : a.currentTarget.value);
+  return t.levels.map((n, r) => /* @__PURE__ */ e.createElement("section", { key: r, className: "level-config" }, /* @__PURE__ */ e.createElement("div", null, /* @__PURE__ */ e.createElement("h4", null, n.name), E.map(([a, s]) => /* @__PURE__ */ e.createElement(e.Fragment, { key: a }, /* @__PURE__ */ e.createElement("label", null, s), /* @__PURE__ */ e.createElement("input", { "data-level": r, "data-key": a, "data-money": "1", type: "number", min: "0", step: "1", value: l(r, a, String(n[a] / 100)), onChange: c(r, a) })))), /* @__PURE__ */ e.createElement("div", null, d.map(([a, s]) => /* @__PURE__ */ e.createElement(e.Fragment, { key: a }, /* @__PURE__ */ e.createElement("label", null, s), /* @__PURE__ */ e.createElement("input", { "data-level": r, "data-key": a, type: a === "pointsMultiplier" ? "number" : "text", min: a === "pointsMultiplier" ? "0.01" : void 0, step: a === "pointsMultiplier" ? "0.1" : void 0, maxLength: a === "pointsMultiplier" ? void 0 : 200, value: l(r, a, String(n[a] ?? "")), onChange: c(r, a) }))), /* @__PURE__ */ e.createElement("label", null, "专属客服"), /* @__PURE__ */ e.createElement("div", { className: "check-line" }, /* @__PURE__ */ e.createElement("input", { "data-level": r, "data-key": "concierge", type: "checkbox", checked: !!l(r, "concierge", !!n.concierge), onChange: c(r, "concierge") }), /* @__PURE__ */ e.createElement("span", null, "金卡 / 黑金可用")))));
+}
+function f({ view: t }) {
+  return /* @__PURE__ */ e.createElement("div", { className: "card" }, /* @__PURE__ */ e.createElement(o, { title: "线上等级规则" }), /* @__PURE__ */ e.createElement("p", { className: "member-field-note" }, "近 12 个月累计已支付消费、单次储值或门店已设等级取最高。"), /* @__PURE__ */ e.createElement("div", { id: "levelConfig" }, t.levelPhase === "loading" ? /* @__PURE__ */ e.createElement("div", { className: "coupon-meta" }, "加载中…") : null, t.levelPhase === "error" ? t.levelMessage : null, t.levelPhase === "ready" && t.levels ? /* @__PURE__ */ e.createElement(v, { view: t }) : null), /* @__PURE__ */ e.createElement("button", { type: "button", className: "btn-gold", onClick: () => m("saveMemberLevels", "jf:member-levels-save") }, "保存等级配置"));
+}
+function h({ view: t }) {
+  return /* @__PURE__ */ e.createElement("div", { className: "card" }, /* @__PURE__ */ e.createElement(o, { title: "线上积分规则" }), /* @__PURE__ */ e.createElement("div", { id: "pointsRuleNow", className: "coupon-meta" }, t.pointsRuleText), /* @__PURE__ */ e.createElement("label", null, "消费送积分"), /* @__PURE__ */ e.createElement("div", { className: "member-point-rule" }, /* @__PURE__ */ e.createElement("span", null, "每消费"), /* @__PURE__ */ e.createElement("input", { id: "prYuan", type: "number", min: "1", step: "1", "aria-label": "消费金额", value: t.prYuan, onChange: (l) => u("prYuan", l.currentTarget.value) }), /* @__PURE__ */ e.createElement("span", null, "元 ="), /* @__PURE__ */ e.createElement("input", { id: "prPoints", type: "number", min: "1", step: "1", "aria-label": "获得积分", value: t.prPoints, onChange: (l) => u("prPoints", l.currentTarget.value) }), /* @__PURE__ */ e.createElement("span", null, "积分")), /* @__PURE__ */ e.createElement("p", { className: "member-field-note" }, "最终积分 = 基础积分 × 当前等级倍率，向下取整。"), /* @__PURE__ */ e.createElement("div", { id: "levelPointsTable" }, t.levels ? /* @__PURE__ */ e.createElement("table", { className: "level-points" }, /* @__PURE__ */ e.createElement("tr", null, /* @__PURE__ */ e.createElement("th", null, "等级"), /* @__PURE__ */ e.createElement("th", null, "基础积分"), /* @__PURE__ */ e.createElement("th", null, "倍率")), t.levels.map((l, c) => /* @__PURE__ */ e.createElement("tr", { key: c }, /* @__PURE__ */ e.createElement("td", null, l.name), /* @__PURE__ */ e.createElement("td", null, "按上方消费金额规则"), /* @__PURE__ */ e.createElement("td", null, l.pointsMultiplier, "倍")))) : null), /* @__PURE__ */ e.createElement("button", { type: "button", className: "btn-primary", onClick: () => m("savePointsRule", "jf:points-rule-save") }, "保存积分规则"));
+}
+function N({ view: t }) {
+  return t.tagError ? t.tagError : t.tagGroups ? t.tagGroups.length ? t.tagGroups.map((l, c) => /* @__PURE__ */ e.createElement("section", { key: c, className: "customer-tag-group", style: { padding: "12px 0", borderTop: "1px solid #eee" } }, /* @__PURE__ */ e.createElement("div", { className: "ext-row" }, /* @__PURE__ */ e.createElement("strong", null, l.name, l.status === "active" ? "" : "（已停用）"), /* @__PURE__ */ e.createElement("button", { type: "button", className: "mini-btn", disabled: l.status !== "active", onClick: () => m("addCustomerTag", "jf:customer-tag-add", l.id) }, "新增标签"), /* @__PURE__ */ e.createElement("button", { type: "button", className: "mini-btn", onClick: () => m("toggleCustomerTagGroup", "jf:customer-tag-group-toggle", l.id, l.status) }, l.status === "active" ? "停用分组" : "启用分组")), /* @__PURE__ */ e.createElement("div", { className: "ext-row", style: { flexWrap: "wrap", marginTop: 8 } }, (l.tags || []).length ? l.tags.map((n) => /* @__PURE__ */ e.createElement("button", { key: n.id, type: "button", className: "mini-btn", style: { borderColor: n.color, color: n.color }, onClick: () => m("editCustomerTag", "jf:customer-tag-edit", n.id, n.name, n.color, n.status) }, n.name, n.status === "active" ? "" : "（停用）")) : /* @__PURE__ */ e.createElement("span", { className: "coupon-meta" }, "暂无标签")))) : /* @__PURE__ */ e.createElement("div", { className: "coupon-meta" }, "尚无标签组，请先新增一个。") : /* @__PURE__ */ e.createElement("div", { className: "coupon-meta" }, "加载中…");
+}
+function C({ view: t }) {
+  return /* @__PURE__ */ e.createElement("div", { className: "card", id: "customerTagsCard" }, /* @__PURE__ */ e.createElement(o, { title: "客群标签", note: "供档案筛选与服务分群；停用保留历史，不提供硬删除。", label: "服务维度" }), /* @__PURE__ */ e.createElement("div", { className: "member-search-row" }, /* @__PURE__ */ e.createElement("input", { id: "tagGroupName", maxLength: 40, placeholder: "新标签组名称", value: t.tagInput, onChange: (l) => u("tagInput", l.currentTarget.value) }), /* @__PURE__ */ e.createElement("button", { type: "button", className: "btn-primary", onClick: () => m("createCustomerTagGroup", "jf:customer-tag-group-create") }, "新增标签组")), /* @__PURE__ */ e.createElement("div", { id: "customerTagGroups", "aria-live": "polite" }, /* @__PURE__ */ e.createElement(N, { view: t })));
+}
+function T({ view: t }) {
+  return /* @__PURE__ */ e.createElement(e.Fragment, null, /* @__PURE__ */ e.createElement("div", { className: "member-two-column" }, /* @__PURE__ */ e.createElement(f, { view: t }), /* @__PURE__ */ e.createElement(h, { view: t })), /* @__PURE__ */ e.createElement(C, { view: t }));
+}
+function y() {
+  const t = b();
+  return t ? /* @__PURE__ */ e.createElement(T, { view: t }) : null;
+}
+const i = document.getElementById("memberRulesMount");
+i && p.createRoot(i).render(/* @__PURE__ */ e.createElement(y, null));
