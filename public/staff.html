@@ -478,18 +478,8 @@
   <!-- 页签：团购券核销 -->
   <div class="tab-page" id="tab-redeem">
     <div class="page-head"><h2>团购券核销</h2><p>扫码枪扫顾客小程序二维码，或手动输入券码</p></div>
-    <div class="card" id="workCard">
-      <label>券码 / 二维码（扫码枪扫顾客小程序二维码，或手输券码 JF-Q-XXXXXXXX）</label>
-      <input id="code" type="text" placeholder="扫码枪录入或手输券码" autocomplete="off" onkeydown="if(event.key==='Enter')lookup()">
-      <button class="btn-primary" onclick="lookup()">查询券</button>
-    </div>
-    <div class="card hidden" id="couponCard">
-      <div class="coupon-name" id="cName"></div>
-      <div class="coupon-meta" id="cMeta"></div>
-      <div id="cStatus"></div>
-      <button class="btn-gold hidden" id="redeemBtn" onclick="redeem()">确认核销</button>
-      <button class="btn-line" onclick="reset()">返回重新输入</button>
-    </div>
+    <!-- 券码输入卡 + 券详情卡由 React 渲染（staff-components/redeem.js），契约 id 不变：#workCard #code #couponCard #cName #cMeta #cStatus #redeemBtn -->
+    <div id="redeemMount"></div>
   </div>
 
   <!-- 页签：订单处理 + 衣物追踪 -->
@@ -886,6 +876,7 @@
 <script type="module" src="staff-components/navigation.js"></script>
 <script type="module" src="staff-components/order-filter.js"></script>
 <script type="module" src="staff-components/tabs.js"></script>
+<script type="module" src="staff-components/redeem.js"></script>
 <script type="module" src="staff-components/stats-kpi.js"></script>
 <script type="module" src="staff-components/order-queue.js"></script>
 <script type="module" src="staff-components/order-toolbar.js"></script>
@@ -905,6 +896,9 @@
 const API = location.origin + '/api';
 let currentCode = '';
 let currentPayload = ''; // JFQ1. 开头的动态二维码载荷（扫码录入时）
+// 核销页视图状态：coupon = null（券卡隐藏）或 { name, code, pieces, validTo, purchasedAt, used, usedAt }；React（redeem.jsx）监听 jf:redeem 渲染 #workCard / #couponCard。
+let redeemView = { coupon: null };
+function publishRedeem(patch = {}) { redeemView = { ...redeemView, ...patch }; window.dispatchEvent(new CustomEvent('jf:redeem', { detail: redeemView })); }
 
 function init() {
   let workspace = 'online'; try { workspace = sessionStorage.getItem('jf_member_workspace') || 'online'; } catch (e) {}
@@ -932,7 +926,9 @@ function showWork() {
   document.getElementById('tabBar').classList.remove('hidden');
   document.getElementById('keyOps').classList.remove('hidden');
   switchTab(hasOfflineDraft() ? 'order' : 'redeem');
-  document.getElementById('code').focus();
+  // #code 由 React 渲染；init 在模块脚本挂载前执行时节点还不存在，此时由 redeem.jsx 挂载后补聚焦。
+  const codeInput = document.getElementById('code');
+  if (codeInput) codeInput.focus();
 }
 
 /** 页签切换；切到装修页时拉取当前已发布内容 */
@@ -998,15 +994,11 @@ async function lookup() {
     if (!res.ok) return toast(data.message || '查询失败', false);
     currentCode = data.code;
     currentPayload = isQrPayload(input) ? input : '';
-    document.getElementById('cName').textContent = data.name;
-    document.getElementById('cMeta').innerHTML =
-      `券号：${data.code}<br>套餐：${data.pieces} 件<br>有效期至：${data.validTo}<br>购买时间：${(data.purchasedAt||'').slice(0,10)}`;
     const used = data.status !== 'active';
-    document.getElementById('cStatus').innerHTML =
-      `<span class="status ${used ? 'status-used' : 'status-active'}">${used ? '已核销/不可用' : '可使用'}</span>` +
-      (data.usedAt ? `<div class="coupon-meta">核销于 ${data.usedAt.slice(0,16).replace('T',' ')}</div>` : '');
-    document.getElementById('redeemBtn').classList.toggle('hidden', used);
-    document.getElementById('couponCard').classList.remove('hidden');
+    publishRedeem({ coupon: {
+      name: data.name, code: data.code, pieces: data.pieces, validTo: data.validTo, purchasedAt: (data.purchasedAt || '').slice(0, 10),
+      used, usedAt: data.usedAt ? data.usedAt.slice(0, 16).replace('T', ' ') : ''
+    } });
   } catch (e) {
     toast('网络异常', false);
   }
@@ -1037,7 +1029,7 @@ async function redeem() {
 }
 
 function reset() {
-  document.getElementById('couponCard').classList.add('hidden');
+  publishRedeem({ coupon: null });
   currentCode = '';
   currentPayload = '';
 }
