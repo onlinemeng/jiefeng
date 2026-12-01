@@ -604,12 +604,12 @@ async function main() {
     await page.evaluate(() => { while (offlineFormView.items.length > 1) removeOfflineItemRow(1); });
     assert.equal(await page.evaluate(() => [offlineFormView.items.length, document.querySelectorAll('#offlineItemRows .offline-product-row').length].join()), '1,1');
     await page.evaluate(() => {
-      window.addressFetch = window.fetch; window.addressMode = 'error';
+      window.addressFetch = window.fetch; window.addressMode = 'error'; window.addressCalls = 0;
       window.fetch = (url, options) => /\/addresses$/.test(String(url))
-        ? Promise.resolve(new Response(JSON.stringify(window.addressMode === 'error' ? { message: '模拟地址簿不可用' } : window.addressMode === 'empty' ? [] : [
+        ? (window.addressCalls++, Promise.resolve(new Response(JSON.stringify(window.addressMode === 'error' ? { message: '模拟地址簿不可用' } : window.addressMode === 'empty' ? [] : [
           { id: 'addr-a', contact: '张三', phone: '13800000009', region: '北京', detail: '甲路', isDefault: true },
           { id: 'addr-b', contact: '李四', phone: '13800000008', region: '上海', detail: '乙路', isDefault: false },
-        ]), { status: window.addressMode === 'error' ? 503 : 200, headers: { 'Content-Type': 'application/json' } }))
+        ]), { status: window.addressMode === 'error' ? 503 : 200, headers: { 'Content-Type': 'application/json' } })))
         : window.addressFetch(url, options);
     });
     await page.select('#offlinePickupType', 'home');
@@ -620,8 +620,10 @@ async function main() {
     await page.click('#offlineCustomerResults .offline-customer-choice .mini-btn');
     await page.waitForFunction(() => offlineFormView.address.phase === 'error');
     assert.equal(await page.$eval('#offlineProfileAddressPicker', el => el.textContent), '地址簿加载失败：模拟地址簿不可用 重试');
+    // 夹具 fetch 同步 resolve，loading 可能在同一次 React 提交内直接变 error，等瞬态会偶发超时；改为等“确实又发了一次地址簿请求”。
+    const addressCallsBefore = await page.evaluate(() => window.addressCalls);
     await page.waitForSelector('#offlineProfileAddressPicker .mini-btn'); await page.click('#offlineProfileAddressPicker .mini-btn');
-    await page.waitForFunction(() => offlineFormView.address.phase === 'loading');
+    await page.waitForFunction(n => window.addressCalls > n, {}, addressCallsBefore);
     await page.waitForFunction(() => offlineFormView.address.phase === 'error');
     await page.evaluate(() => { window.addressMode = 'empty'; });
     await page.waitForSelector('#offlineProfileAddressPicker .mini-btn'); await page.click('#offlineProfileAddressPicker .mini-btn');
