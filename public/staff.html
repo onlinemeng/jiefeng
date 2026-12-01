@@ -573,64 +573,8 @@
   <!-- 页签：商品管理 -->
   <div class="tab-page hidden" id="tab-catalog">
     <div class="page-head"><h2>商品管理</h2><p>洗衣项目 · 团购项目 / 套餐 · 详情 · 上下架与状态维护</p></div>
-    <div class="card">
-      <div class="catalog-toolbar">
-        <button class="catalog-subtab active" id="catalogTabProduct" onclick="setCatalogType('product')">洗衣项目</button>
-        <button class="catalog-subtab" id="catalogTabGroup" onclick="setCatalogType('group')">团购 / 套餐</button>
-        <button class="btn-gold catalog-new" id="catalogNewBtn" onclick="newCatalogItem()">+ 新增洗衣项目</button>
-      </div>
-      <div id="catalogList"><div class="coupon-meta">加载中…</div></div>
-
-      <!-- 洗衣项目编辑表单 -->
-      <div class="catalog-form hidden" id="productForm">
-        <div class="sec-title" id="productFormTitle">新增洗衣项目</div>
-        <div class="catalog-grid">
-          <div><label>分类（必选）</label><select id="pCategory">
-            <option>干洗</option><option>水洗</option><option>熨烫</option><option>鞋包</option><option>家纺</option>
-          </select></div>
-          <div><label>商品名称（必填）</label><input id="pName" maxlength="60" placeholder="如：羽绒服（短款）"></div>
-          <div><label>图标 / 图片 URL</label><input id="pImage" maxlength="500" placeholder="emoji 或 /uploads/..."></div>
-          <div><label>价格（元，必填）</label><input id="pPrice" type="number" min="0.01" step="0.01" placeholder="42"></div>
-          <div><label>服务周期</label><input id="pCycle" maxlength="50" placeholder="约 3 天"></div>
-          <div><label>排序（小在前）</label><input id="pSort" type="number" min="0" step="1" placeholder="1"></div>
-          <div class="full"><label>列表简介</label><input id="pDesc" maxlength="300" placeholder="含去渍预处理，高端面料护理"></div>
-          <div class="full"><label>服务详情（最多 5000 字）</label><textarea id="pSectionService" maxlength="5000" placeholder="说明服务范围、处理方式与交付标准"></textarea></div>
-          <div class="full"><label>洗护流程（最多 5000 字）</label><textarea id="pSectionFlow" maxlength="5000" placeholder="按步骤填写洗护流程，可换行"></textarea></div>
-          <div class="full"><label>价格说明（最多 5000 字）</label><textarea id="pSectionPricing" maxlength="5000" placeholder="说明参考价格、可能产生的附加费用及确认方式"></textarea></div>
-          <div class="full"><label>不适用与注意事项（最多 5000 字）</label><textarea id="pSectionNotices" maxlength="5000" placeholder="填写不适用范围、风险提示和注意事项"></textarea></div>
-        </div>
-        <div class="catalog-form-actions">
-          <button class="btn-gold" onclick="saveProduct()">保存洗衣项目</button>
-          <button class="btn-line" onclick="cancelCatalogForm()">取消</button>
-        </div>
-      </div>
-
-      <!-- 团购 / 套餐编辑表单 -->
-      <div class="catalog-form hidden" id="groupForm">
-        <div class="sec-title" id="groupFormTitle">新增团购 / 套餐</div>
-        <div class="catalog-grid">
-          <div><label>套餐名称（必填）</label><input id="gName" maxlength="80" placeholder="如：日常衣物任洗 3 件套餐"></div>
-          <div><label>图标 / 图片 URL</label><input id="gImage" maxlength="500" placeholder="emoji 或 /uploads/..."></div>
-          <div><label>售价（元，必填）</label><input id="gPrice" type="number" min="0.01" step="0.01" placeholder="59"></div>
-          <div><label>原价（元）</label><input id="gOriginal" type="number" min="0" step="0.01" placeholder="90"></div>
-          <div><label>覆盖件数（必填）</label><input id="gPieces" type="number" min="1" step="1" placeholder="3"></div>
-          <div><label>有效期至（必填）</label><input id="gValidTo" type="date"></div>
-          <div><label>库存（-1 不限，0 售罄）</label><input id="gStock" type="number" min="-1" step="1" placeholder="-1"></div>
-          <div><label>每人限购（0 不限）</label><input id="gLimit" type="number" min="0" step="1" placeholder="0"></div>
-          <div><label>展示销量</label><input id="gSold" type="number" min="0" step="1" placeholder="0"></div>
-          <div><label>排序（小在前）</label><input id="gSort" type="number" min="0" step="1" placeholder="1"></div>
-          <div class="full"><label>套餐内容（最多 5000 字）</label><textarea id="gSectionContent" maxlength="5000" placeholder="说明套餐包含项目、件数和服务范围"></textarea></div>
-          <div class="full"><label>使用规则（最多 5000 字）</label><textarea id="gSectionRules" maxlength="5000" placeholder="说明有效期、核销方式、使用限制及退款规则"></textarea></div>
-          <div class="full"><label>使用门店（最多 5000 字）</label><textarea id="gSectionStores" maxlength="5000" placeholder="填写可使用的门店；留空时使用当前门店信息"></textarea></div>
-          <div class="full"><label>旧版券面规则（兼容字段）</label><input id="gRule" maxlength="500" placeholder="旧数据规则会保留，新配置优先使用上方使用规则"></div>
-          <div class="full check-line"><input id="gHot" type="checkbox"><span>标记为热卖</span></div>
-        </div>
-        <div class="catalog-form-actions">
-          <button class="btn-gold" onclick="saveGroup()">保存团购 / 套餐</button>
-          <button class="btn-line" onclick="cancelCatalogForm()">取消</button>
-        </div>
-      </div>
-    </div>
+    <!-- 工具条 + 列表 + 两张编辑表单由 React 渲染（staff-components/catalog.js），契约 id/class 不变：#catalogTabProduct #catalogTabGroup #catalogNewBtn #catalogList #productForm #productFormTitle #p* #groupForm #groupFormTitle #g* -->
+    <div id="catalogMount"></div>
   </div>
 
   <!-- 页签：外部平台券登记 -->
@@ -743,6 +687,7 @@
 <script type="module" src="staff-components/team.js"></script>
 <script type="module" src="staff-components/ext.js"></script>
 <script type="module" src="staff-components/content.js"></script>
+<script type="module" src="staff-components/catalog.js"></script>
 <script type="module" src="staff-components/stats-kpi.js"></script>
 <script type="module" src="staff-components/order-queue.js"></script>
 <script type="module" src="staff-components/order-toolbar.js"></script>
@@ -2019,6 +1964,13 @@ let editingGroupId = '';
 const CATALOG_PRODUCT_STATUS = { on: '已上架', off: '已下架' };
 const CATALOG_GROUP_STATUS = { on: '已上架', off: '已下架', soldout: '已售罄' };
 
+// 商品视图：type 当前类型；phase = loading / ready / error；rows = null 加载中 / [] 空态 / 行数组（洗衣项目 { id, icon, name, on, statusText, meta, desc }，
+// 团购 { id, icon, name, statusClass, statusText, hot, meta1, meta2, rule }，icon = { img } 或 { text }）；error 加载失败文案；
+// form = '' / 'productForm' / 'groupForm'（编辑区显示，每次 showCatalogForm 递增 formSeq 以便滚动）；productTitle / groupTitle 标题。
+// React（catalog.jsx）按 jf:catalog 渲染；表单控件非受控，经典 setProductForm / setGroupForm 按 id 写 .value。
+let catalogView = { type: 'product', phase: 'loading', rows: null, error: '', form: '', formSeq: 0, productTitle: '新增洗衣项目', groupTitle: '新增团购 / 套餐' };
+function publishCatalog(patch = {}) { catalogView = { ...catalogView, ...patch }; window.dispatchEvent(new CustomEvent('jf:catalog', { detail: catalogView })); }
+
 function setCatalogType(type) {
   catalogType = type;
   cancelCatalogForm();
@@ -2026,11 +1978,7 @@ function setCatalogType(type) {
 }
 
 async function loadCatalog() {
-  document.getElementById('catalogTabProduct').classList.toggle('active', catalogType === 'product');
-  document.getElementById('catalogTabGroup').classList.toggle('active', catalogType === 'group');
-  document.getElementById('catalogNewBtn').textContent = catalogType === 'product' ? '+ 新增洗衣项目' : '+ 新增团购 / 套餐';
-  const box = document.getElementById('catalogList');
-  box.innerHTML = '<div class="coupon-meta">加载中…</div>';
+  publishCatalog({ type: catalogType, phase: 'loading' });
   try {
     const path = catalogType === 'product' ? 'products' : 'groups';
     const res = await fetch(`${API}/staff/catalog/${path}`, { headers: headers() });
@@ -2040,64 +1988,45 @@ async function loadCatalog() {
     else catalogGroups = rows;
     renderCatalogList();
   } catch (e) {
-    box.innerHTML = `<div class="coupon-meta">${esc(e.message || '商品列表加载失败')}</div>`;
+    publishCatalog({ phase: 'error', error: e.message || '商品列表加载失败' });
   }
 }
 
 function renderCatalogList() {
-  const box = document.getElementById('catalogList');
   if (catalogType === 'product') {
-    box.innerHTML = catalogProducts.length ? catalogProducts.map(p => {
-      const on = p.status === 'on';
-      return `<div class="catalog-row">` +
-        `<div class="catalog-icon">${catalogImageHtml(p.image)}</div>` +
-        `<div class="catalog-main"><div class="catalog-title"><span>${esc(p.name)}</span>` +
-        `<span class="status ${on ? 'status-active' : 'status-used'}" style="margin-top:0">${CATALOG_PRODUCT_STATUS[p.status] || p.status}</span></div>` +
-        `<div class="catalog-meta">${esc(p.category)} · ${fen(p.priceFen)} · ${esc(p.cycleText || '周期未设置')} · 排序 ${p.sort}${p.desc ? '<br>' + esc(p.desc) : ''}</div></div>` +
-        `<div class="catalog-ops">` +
-        `<button class="mini-btn" onclick="editProduct('${p.id}')">编辑</button>` +
-        `<button class="mini-btn ${on ? '' : 'ok'}" onclick="setProductStatus('${p.id}','${on ? 'off' : 'on'}')">${on ? '下架' : '上架'}</button>` +
-        `<button class="mini-btn warn" onclick="deleteProduct('${p.id}')">删除</button>` +
-        `</div></div>`;
-    }).join('') : '<div class="coupon-meta">暂无洗衣项目，点击右上角新增</div>';
+    publishCatalog({ phase: 'ready', rows: catalogProducts.map(p => ({
+      id: p.id, icon: catalogIcon(p.image), name: p.name, on: p.status === 'on',
+      statusText: CATALOG_PRODUCT_STATUS[p.status] || p.status,
+      meta: `${p.category} · ${fen(p.priceFen)} · ${p.cycleText || '周期未设置'} · 排序 ${p.sort}`,
+      desc: p.desc || ''
+    })) });
     return;
   }
-
-  box.innerHTML = catalogGroups.length ? catalogGroups.map(g => {
-    const cls = g.status === 'on' && !g.soldout ? 'status-active' : 'status-used';
-    return `<div class="catalog-row">` +
-      `<div class="catalog-icon">${catalogImageHtml(g.image)}</div>` +
-      `<div class="catalog-main"><div class="catalog-title"><span>${esc(g.name)}</span>` +
-      `<span class="status ${cls}" style="margin-top:0">${CATALOG_GROUP_STATUS[g.status] || g.status}</span>${g.hot ? '<span class="status status-active" style="margin-top:0">热卖</span>' : ''}</div>` +
-      `<div class="catalog-meta">${fen(g.priceFen)} / 原价 ${fen(g.originalFen)} · ${g.pieces} 件 · 有效期至 ${esc(g.validTo)}<br>` +
-      `库存 ${g.stock === -1 ? '不限' : g.stock} · 限购 ${g.perUserLimit || '不限'} · 销量 ${g.sold} · 排序 ${g.sort}${g.ruleText ? '<br>' + esc(g.ruleText) : ''}</div></div>` +
-      `<div class="catalog-ops">` +
-      `<button class="mini-btn" onclick="editGroup('${g.id}')">编辑</button>` +
-      `<button class="mini-btn ok" onclick="setGroupStatus('${g.id}','on')">上架</button>` +
-      `<button class="mini-btn" onclick="setGroupStatus('${g.id}','soldout')">售罄</button>` +
-      `<button class="mini-btn warn" onclick="setGroupStatus('${g.id}','off')">下架</button>` +
-      `<button class="mini-btn warn" onclick="deleteGroup('${g.id}')">删除</button>` +
-      `</div></div>`;
-  }).join('') : '<div class="coupon-meta">暂无团购 / 套餐，点击右上角新增</div>';
+  publishCatalog({ phase: 'ready', rows: catalogGroups.map(g => ({
+    id: g.id, icon: catalogIcon(g.image), name: g.name,
+    statusClass: g.status === 'on' && !g.soldout ? 'status-active' : 'status-used',
+    statusText: CATALOG_GROUP_STATUS[g.status] || g.status, hot: !!g.hot,
+    meta1: `${fen(g.priceFen)} / 原价 ${fen(g.originalFen)} · ${g.pieces} 件 · 有效期至 ${g.validTo}`,
+    meta2: `库存 ${g.stock === -1 ? '不限' : g.stock} · 限购 ${g.perUserLimit || '不限'} · 销量 ${g.sold} · 排序 ${g.sort}`,
+    rule: g.ruleText || ''
+  })) });
 }
 
-function catalogImageHtml(image) {
+function catalogIcon(image) {
   const value = String(image || '🧺');
-  if (/^https?:\/\//.test(value) || value.indexOf('/uploads/') === 0) {
-    return `<img src="${esc(value)}" alt="商品图">`;
-  }
-  return esc(value);
+  if (/^https?:\/\//.test(value) || value.indexOf('/uploads/') === 0) return { img: value };
+  return { text: value };
 }
 
 function newCatalogItem() {
   if (catalogType === 'product') {
     editingProductId = '';
-    document.getElementById('productFormTitle').textContent = '新增洗衣项目';
+    publishCatalog({ productTitle: '新增洗衣项目' });
     setProductForm({ category: '干洗', name: '', image: '🧺', priceFen: '', cycleText: '', sort: '', desc: '', detailText: '', detailSections: {} });
     showCatalogForm('productForm');
   } else {
     editingGroupId = '';
-    document.getElementById('groupFormTitle').textContent = '新增团购 / 套餐';
+    publishCatalog({ groupTitle: '新增团购 / 套餐' });
     const nextYear = new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString().slice(0, 10);
     setGroupForm({ name: '', image: '🧼', priceFen: '', originalFen: '', pieces: 1, validTo: nextYear, stock: -1, perUserLimit: 0, sold: 0, sort: '', ruleText: '', detailText: '', detailSections: {}, hot: false });
     showCatalogForm('groupForm');
@@ -2108,7 +2037,7 @@ function editProduct(id) {
   const p = catalogProducts.find(x => x.id === id);
   if (!p) return;
   editingProductId = id;
-  document.getElementById('productFormTitle').textContent = `编辑洗衣项目：${p.name}`;
+  publishCatalog({ productTitle: `编辑洗衣项目：${p.name}` });
   setProductForm(p);
   showCatalogForm('productForm');
 }
@@ -2117,7 +2046,7 @@ function editGroup(id) {
   const g = catalogGroups.find(x => x.id === id);
   if (!g) return;
   editingGroupId = id;
-  document.getElementById('groupFormTitle').textContent = `编辑团购 / 套餐：${g.name}`;
+  publishCatalog({ groupTitle: `编辑团购 / 套餐：${g.name}` });
   setGroupForm(g);
   showCatalogForm('groupForm');
 }
@@ -2157,16 +2086,13 @@ function setGroupForm(g) {
 }
 
 function showCatalogForm(id) {
-  document.getElementById('productForm').classList.toggle('hidden', id !== 'productForm');
-  document.getElementById('groupForm').classList.toggle('hidden', id !== 'groupForm');
-  document.getElementById(id).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  publishCatalog({ form: id, formSeq: catalogView.formSeq + 1 }); // 滚动由 React 在布局提交后执行（此时表单已可见）
 }
 
 function cancelCatalogForm() {
   editingProductId = '';
   editingGroupId = '';
-  document.getElementById('productForm').classList.add('hidden');
-  document.getElementById('groupForm').classList.add('hidden');
+  publishCatalog({ form: '' });
 }
 
 function readYuanFen(id, label, required) {
