@@ -636,21 +636,8 @@
   <!-- 页签：外部平台券登记 -->
   <div class="tab-page hidden" id="tab-ext">
     <div class="page-head"><h2>外部平台券</h2><p>美团 / 抖音券码登记与核销状态管理</p></div>
-    <div class="card" id="extCard">
-      <label>外部平台券（顾客出示美团/抖音券码，登记后请去平台商户端核销）</label>
-      <div class="ext-row">
-        <select id="extPlatform">
-          <option value="meituan">美团</option>
-          <option value="douyin">抖音</option>
-        </select>
-        <input id="extCode" type="text" placeholder="平台券码" autocomplete="off">
-      </div>
-      <button class="btn-primary" onclick="registerExt()">登记券码</button>
-      <button class="btn-line" onclick="toggleExtList()">查看登记记录</button>
-    </div>
-    <div class="card hidden" id="extListCard">
-      <div id="extList"></div>
-    </div>
+    <!-- 登记卡 #extCard + 记录卡 #extListCard/#extList 由 React 渲染（staff-components/ext.js），契约 id/class 不变 -->
+    <div id="extMount"></div>
   </div>
 
   <!-- 页签：会员开通 / 续期 -->
@@ -826,6 +813,7 @@
 <script type="module" src="staff-components/redeem.js"></script>
 <script type="module" src="staff-components/marketing.js"></script>
 <script type="module" src="staff-components/team.js"></script>
+<script type="module" src="staff-components/ext.js"></script>
 <script type="module" src="staff-components/stats-kpi.js"></script>
 <script type="module" src="staff-components/order-queue.js"></script>
 <script type="module" src="staff-components/order-toolbar.js"></script>
@@ -3292,6 +3280,9 @@ async function publishNotices() {
   }
 }
 
+// 外部券视图：listOpen = 记录卡展开；rows = null 未加载 / [] 暂无 / 行数组 { id, platformText, codeMasked, statusClass, statusText, meta, ops: 'pending'|'exception'|'' }。React（ext.jsx）按 jf:ext 渲染。
+let extView = { listOpen: false, rows: null };
+function publishExt(patch = {}) { extView = { ...extView, ...patch }; window.dispatchEvent(new CustomEvent('jf:ext', { detail: extView })); }
 async function registerExt() {
   const platform = document.getElementById('extPlatform').value;
   const code = document.getElementById('extCode').value.trim();
@@ -3306,16 +3297,15 @@ async function registerExt() {
     if (!res.ok) return toast(Array.isArray(data.message) ? data.message[0] : (data.message || '登记失败'), false);
     toast(`已登记：${data.platformText} ${data.codeMasked}，请去平台商户端核销`, true);
     document.getElementById('extCode').value = '';
-    if (!document.getElementById('extListCard').classList.contains('hidden')) loadExtList();
+    if (extView.listOpen) loadExtList();
   } catch (e) {
     toast('网络异常', false);
   }
 }
 
 async function toggleExtList() {
-  const card = document.getElementById('extListCard');
-  if (!card.classList.contains('hidden')) {
-    card.classList.add('hidden');
+  if (extView.listOpen) {
+    publishExt({ listOpen: false });
     return;
   }
   await loadExtList();
@@ -3326,25 +3316,12 @@ async function loadExtList() {
     const res = await fetch(`${API}/staff/external-coupons`, { headers: headers() });
     const data = await res.json();
     if (!res.ok) return toast(data.message || '查询失败', false);
-    const box = document.getElementById('extList');
-    box.innerHTML = data.length ? data.map(r => {
-      let ops = '';
-      if (r.status === 'pending') {
-        ops = `<div class="ext-ops">` +
-          `<button class="mini-btn ok" onclick="verifyExt('${r.id}','verified')">已核销</button>` +
-          `<button class="mini-btn" onclick="verifyExt('${r.id}','rejected')">拒绝</button>` +
-          `<button class="mini-btn warn" onclick="exceptionExt('${r.id}')">异常</button></div>`;
-      } else if (r.status === 'exception') {
-        ops = `<div class="ext-ops"><button class="mini-btn" onclick="reopenExt('${r.id}')">纠正回待核销</button></div>`;
-      }
-      return `<div class="ext-item">` +
-        `<div class="ext-head"><b>${r.platformText}</b> ${r.codeMasked}` +
-        `<span class="status ${EXT_STATUS_CLS[r.status] || ''}">${r.statusText}</span></div>` +
-        `<div class="coupon-meta">登记 ${(r.createdAt || '').slice(0, 16).replace('T', ' ')}` +
-        (r.orderId ? ` · 关联订单 ${r.orderId}` : '') +
-        (r.exceptionReason ? ` · 原因：${r.exceptionReason}` : '') + `</div>` + ops + `</div>`;
-    }).join('') : '<div class="coupon-meta">暂无登记记录</div>';
-    document.getElementById('extListCard').classList.remove('hidden');
+    publishExt({ listOpen: true, rows: data.map(r => ({
+      id: r.id, platformText: r.platformText, codeMasked: r.codeMasked,
+      statusClass: EXT_STATUS_CLS[r.status] || '', statusText: r.statusText,
+      meta: `登记 ${(r.createdAt || '').slice(0, 16).replace('T', ' ')}` + (r.orderId ? ` · 关联订单 ${r.orderId}` : '') + (r.exceptionReason ? ` · 原因：${r.exceptionReason}` : ''),
+      ops: r.status === 'pending' ? 'pending' : r.status === 'exception' ? 'exception' : ''
+    })) });
   } catch (e) {
     toast('网络异常', false);
   }
