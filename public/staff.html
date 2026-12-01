@@ -766,19 +766,8 @@
   <!-- 页签：店员管理（白名单授权，仅门店密钥可操作） -->
   <div class="tab-page hidden" id="tab-team">
     <div class="page-head"><h2>店员管理</h2><p>授权后店员用本人微信打开小程序即可使用工作台；停用立即生效</p></div>
-    <div class="card">
-      <label>授权店员（顾客需先登录过一次小程序；可用其订单号定位用户）</label>
-      <input id="teamKey" type="text" placeholder="订单号（JF开头）或用户ID" autocomplete="off">
-      <div class="ext-row">
-        <input id="teamName" type="text" placeholder="店员姓名，如：小张" maxlength="20" autocomplete="off">
-        <button class="btn-primary" onclick="grantStaff()">授权</button>
-      </div>
-      <div class="coupon-meta">授权后，店员在小程序「我的」页会看到「店员工作台」入口；重复授权 = 改名/恢复在职。</div>
-    </div>
-    <div class="card">
-      <label>店员名单</label>
-      <div id="teamList"><div class="coupon-meta">加载中…</div></div>
-    </div>
+    <!-- 授权表单 + 店员名单由 React 渲染（staff-components/team.js），契约 id 不变：#teamKey #teamName #teamList -->
+    <div id="teamMount"></div>
   </div>
 
   <!-- 页签：运营数据看板 -->
@@ -836,6 +825,7 @@
 <script type="module" src="staff-components/tabs.js"></script>
 <script type="module" src="staff-components/redeem.js"></script>
 <script type="module" src="staff-components/marketing.js"></script>
+<script type="module" src="staff-components/team.js"></script>
 <script type="module" src="staff-components/stats-kpi.js"></script>
 <script type="module" src="staff-components/order-queue.js"></script>
 <script type="module" src="staff-components/order-toolbar.js"></script>
@@ -3502,26 +3492,15 @@ async function queryReferrals() {
 }
 
 /* ---------- 店员管理（白名单授权，仅门店密钥可操作） ---------- */
+// teamView.rows：null = 尚未加载（显示“加载中…”）；[] = 空名单；否则为 [{ id, name, userId, active }]。React（team.jsx）按 jf:team 渲染 #teamList。
+let teamView = { rows: null };
+function publishTeam(patch = {}) { teamView = { ...teamView, ...patch }; window.dispatchEvent(new CustomEvent('jf:team', { detail: teamView })); }
 async function loadTeam() {
   try {
     const res = await fetch(`${API}/staff/team`, { headers: headers() });
     const data = await res.json();
     if (!res.ok) return toast(data.message || '加载失败', false);
-    const box = document.getElementById('teamList');
-    box.innerHTML = data.length ? '' : '<div class="coupon-meta">暂无店员，请在上方授权</div>';
-    data.forEach(m => {
-      const row = document.createElement('div');
-      row.className = 'notice-row';
-      const active = m.status === 'active';
-      row.innerHTML = `<span><b>${m.name}</b> <span class="coupon-meta" style="margin-top:0">（${m.userId}）</span></span>` +
-        `<span class="status ${active ? 'status-active' : 'status-used'}" style="margin-top:0">${active ? '在职' : '已停用'}</span>`;
-      const btn = document.createElement('button');
-      btn.className = 'mini-btn' + (active ? ' warn' : ' ok');
-      btn.textContent = active ? '停用' : '恢复';
-      btn.onclick = () => toggleStaff(m.id, active ? 'disabled' : 'active', m.name);
-      row.appendChild(btn);
-      box.appendChild(row);
-    });
+    publishTeam({ rows: data.map(m => ({ id: m.id, name: m.name, userId: m.userId, active: m.status === 'active' })) });
   } catch (e) {
     toast('网络异常', false);
   }
