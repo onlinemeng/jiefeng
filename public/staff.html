@@ -2538,6 +2538,10 @@ let selectedCustomerProfileId = null;
 // 线下档案列表视图（React member-profiles 渲染 #memberProfilesMount）。phase: idle | loading | ready | error。
 let profilesView = { phase: 'idle', rows: null, total: 0, hint: '输入关键词或选择状态、标签后查询。每次最多显示 30 条，已合并档案不展示。', message: '', formOpen: false, saving: false, tagOptions: [], tagSeq: 0 };
 function publishProfiles(patch = {}) { profilesView = { ...profilesView, ...patch }; window.dispatchEvent(new CustomEvent('jf:member-profiles', { detail: profilesView })); }
+// 线下档案详情面板视图（React 渲染 #profileDetailPanel 内部；面板本身的 hidden 仍由经典脚本切 class）。
+// addresses: { phase: idle|loading|ready|error, rows, message }；addressEditor: null | { key, addressId, existing }；seq 每次打开详情自增，React 据此 scrollIntoView。
+let profileDetailView = { open: false, profile: null, writable: false, addresses: { phase: 'idle', rows: [], message: '' }, addressEditor: null, addressError: '', addressSaving: false, editOpen: false, editSaving: false, editKey: 0, seq: 0 };
+function publishProfileDetail(patch = {}) { profileDetailView = { ...profileDetailView, ...patch }; window.dispatchEvent(new CustomEvent('jf:member-profile-detail', { detail: profileDetailView })); }
 function showCustomerProfileForm() { publishProfiles({ formOpen: true }); document.getElementById('profileName').focus(); }
 function hideCustomerProfileForm() { publishProfiles({ formOpen: false }); }
 function hideCustomerProfileDetails() {
@@ -2554,51 +2558,45 @@ function showCustomerProfileDetails(id) {
   ++offlineLedgerRequestSeq;
   const balancePanel = document.getElementById('profileBalancePanel'); balancePanel.classList.add('hidden');
   const panel = document.getElementById('profileDetailPanel');
-  const status = profile.status === 'active' ? '正常' : '已停用';
-  panel.innerHTML = `<div class="member-detail-head"><div><h3>${esc(profile.name)} · 档案详情</h3><p class="member-field-note">${esc(profile.memberNo)} · ${status} · 独立线下身份</p></div><button class="member-close-button" type="button" onclick="hideCustomerProfileDetails()" aria-label="关闭档案详情">×</button></div><div class="member-detail-grid"><div class="member-detail-item"><span>顾客称呼</span><b>${esc(profile.name)}</b></div><div class="member-detail-item"><span>手机号</span><b>${esc(profile.phone)}</b></div><div class="member-detail-item"><span>会员编号</span><b>${esc(profile.memberNo)}</b></div><div class="member-detail-item"><span>档案状态</span><b>${status}</b></div><div class="member-detail-item"><span>档案来源</span><b>${esc(({staff_web:'网页后台',staff_miniapp:'小程序工作台',import:'历史导入'})[profile.source] || '门店维护')}</b></div><div class="member-detail-item"><span>联系地址</span><b>${esc(profile.address || '未填写')}</b></div><div class="member-detail-item"><span>最近更新</span><b>${esc(formatProfileTime(profile.updatedAt))}</b></div></div><p class="member-field-note">服务备注：${esc(profile.note || '无')}<br>本详情不读取微信身份、线上积分或线上订单；余额须进入下方独立账户页。</p><div class="member-detail-actions"><button class="btn-primary" type="button" onclick="loadProfileBalance('${esc(id)}')">查看余额与充值</button><button class="btn-line" type="button" onclick="editProfileTags('${esc(id)}','${esc(profile.name)}')">管理标签</button><button class="btn-line" type="button" onclick="editCustomerProfile('${esc(id)}')">编辑档案</button></div><div id="profileAddressBook" class="member-detail-edit"><h3>常用地址</h3><div class="coupon-meta">正在加载地址簿…</div></div><div id="profileEditArea"></div>`;
+  publishProfileDetail({ open: true, profile, writable: profile.status === 'active', addresses: { phase: 'loading', rows: [], message: '' }, addressEditor: null, addressError: '', addressSaving: false, editOpen: false, editSaving: false, seq: profileDetailView.seq + 1 });
   loadCustomerProfileAddresses(id);
   panel.classList.remove('hidden');
-  panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 function formatProfileTime(value) { if (!value) return '—'; const date = new Date(value); return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' }); }
 let profileAddressRequestSeq = 0;
 let profileAddressRows = [];
 async function loadCustomerProfileAddresses(profileId) {
-  const box = document.getElementById('profileAddressBook'); if (!box || selectedCustomerProfileId !== profileId) return;
+  if (selectedCustomerProfileId !== profileId || !profileDetailView.open) return;
   const seq = ++profileAddressRequestSeq;
-  box.innerHTML = '<h3>常用地址</h3><div class="coupon-meta">正在加载地址簿…</div>';
+  publishProfileDetail({ addresses: { phase: 'loading', rows: [], message: '' }, addressEditor: null, addressError: '', addressSaving: false });
   try {
     const res = await fetch(`${API}/staff/customers/${encodeURIComponent(profileId)}/addresses`, { headers: headers() }); const rows = await res.json(); if (!res.ok) throw new Error(rows.message || '地址加载失败');
-    if (seq !== profileAddressRequestSeq || selectedCustomerProfileId !== profileId || !box.isConnected) return;
+    if (seq !== profileAddressRequestSeq || selectedCustomerProfileId !== profileId || !profileDetailView.open) return;
     profileAddressRows = rows;
     const writable = customerProfilesCache.get(profileId)?.status === 'active';
-    box.innerHTML = `<div class="member-detail-head"><h3>常用地址</h3><button class="mini-btn" type="button" data-address-add ${writable ? '' : 'disabled'}>新增地址</button></div>` + (rows.length ? rows.map((address, index) => `<div class="ops-task" data-address-row="${index}"><div><b>${esc(address.contact)}${address.isDefault ? ' · 默认地址' : ''}</b><small>${esc(address.phone)}</small><p>${esc(address.region)} ${esc(address.detail)}</p></div><div class="address-actions"><button class="mini-btn" type="button" data-address-edit="${index}" ${writable ? '' : 'disabled'}>编辑</button><button class="mini-btn" type="button" data-address-default="${index}" ${!writable || address.isDefault ? 'disabled' : ''}>设为默认</button><button class="mini-btn" type="button" data-address-delete="${index}" ${writable ? '' : 'disabled'}>删除</button></div></div>`).join('') : '<div class="coupon-meta">暂无结构化地址。可新增常用地址，历史订单继续使用下单时的地址快照。</div>') + '<div id="profileAddressEditor"></div>';
-    box.querySelector('[data-address-add]').onclick = () => editCustomerProfileAddress(profileId);
-    for (const [action, handler] of [['edit', editCustomerProfileAddress], ['default', setCustomerProfileDefault], ['delete', deleteCustomerProfileAddress]]) box.querySelectorAll(`[data-address-${action}]`).forEach(button => button.onclick = () => handler(profileId, rows[Number(button.getAttribute(`data-address-${action}`))].id));
-  } catch (e) { if (seq === profileAddressRequestSeq && box.isConnected) { box.innerHTML = `<h3>常用地址</h3><div class="coupon-meta">${esc(e.message || '地址加载失败')} <button class="mini-btn" type="button">重试</button></div>`; box.querySelector('button').onclick = () => loadCustomerProfileAddresses(profileId); } }
+    publishProfileDetail({ writable, addresses: { phase: 'ready', rows, message: '' }, addressEditor: null });
+  } catch (e) { if (seq === profileAddressRequestSeq && profileDetailView.open) publishProfileDetail({ addresses: { phase: 'error', rows: [], message: e.message || '地址加载失败' } }); }
 }
+function closeProfileAddressEditor() { publishProfileDetail({ addressEditor: null, addressError: '', addressSaving: false }); }
 async function editCustomerProfileAddress(profileId, addressId) {
-  if (selectedCustomerProfileId !== profileId) return;
+  if (selectedCustomerProfileId !== profileId || profileDetailView.addresses.phase !== 'ready') return;
   const existing = addressId ? profileAddressRows.find(row => row.id === addressId) : null;
   if (addressId && !existing) return toast('地址已变化，请刷新地址簿', false);
-  const editor = document.getElementById('profileAddressEditor'); if (!editor) return;
-  editor.innerHTML = `<form id="profileAddressForm" class="member-editor"><div class="member-editor-head"><h3>${existing ? '编辑常用地址' : '新增常用地址'}</h3><button class="member-close-button" type="button" aria-label="关闭地址表单">×</button></div><div class="member-form-grid"><div><label for="addressContact">联系人</label><input id="addressContact" maxlength="100" autocomplete="name" required></div><div><label for="addressPhone">手机号</label><input id="addressPhone" maxlength="20" inputmode="tel" autocomplete="tel" required></div><div><label for="addressRegion">所在地区（省 / 市 / 区）</label><input id="addressRegion" maxlength="100" autocomplete="address-level2" required></div><div><label for="addressDetail">详细地址</label><input id="addressDetail" maxlength="200" autocomplete="street-address" required></div></div><label class="profile-consent"><input id="addressIsDefault" type="checkbox"><span>设为默认地址（首个地址自动设为默认）</span></label><p id="addressFormError" class="form-error" role="alert"></p><div class="member-form-actions"><button class="btn-line" type="button" data-address-cancel>取消</button><button class="btn-primary" type="submit">保存地址</button></div></form>`;
-  for (const [id, key] of [['addressContact','contact'],['addressPhone','phone'],['addressRegion','region'],['addressDetail','detail']]) editor.querySelector('#' + id).value = existing?.[key] || '';
-  editor.querySelector('#addressIsDefault').checked = Boolean(existing?.isDefault);
-  if (existing?.isDefault) editor.querySelector('#addressIsDefault').disabled = true;
-  const close = () => editor.replaceChildren(); editor.querySelector('.member-close-button').onclick = close; editor.querySelector('[data-address-cancel]').onclick = close;
-  editor.querySelector('form').onsubmit = async event => {
-    event.preventDefault(); const button = event.submitter; const error = editor.querySelector('#addressFormError');
-    const body = { contact: editor.querySelector('#addressContact').value.trim(), phone: editor.querySelector('#addressPhone').value.replace(/[\s-]/g, ''), region: editor.querySelector('#addressRegion').value.trim(), detail: editor.querySelector('#addressDetail').value.trim(), isDefault: editor.querySelector('#addressIsDefault').checked };
-    if (!body.contact || !/^1\d{10}$/.test(body.phone) || !body.region || !body.detail) { error.textContent = '请填写联系人、11位手机号、所在地区及详细地址。'; return; }
-    error.textContent = ''; button.disabled = true;
-    try {
-      const res = await fetch(`${API}/staff/customers/${encodeURIComponent(profileId)}/addresses${addressId ? '/' + encodeURIComponent(addressId) : ''}`, { method: addressId ? 'PUT' : 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '地址保存失败');
-      await loadCustomerProfileAddresses(profileId); toast('地址已保存', true);
-    } catch (e) { if (editor.isConnected) error.textContent = e.message || '地址保存失败'; }
-    finally { if (button.isConnected) button.disabled = false; }
-  };
-  editor.querySelector('#addressContact').focus();
+  // 表单由 React 以非受控方式渲染（defaultValue 回显），提交时按 id 读 DOM；key 自增保证每次打开都重新回填。
+  publishProfileDetail({ addressEditor: { key: (profileDetailView.addressEditor?.key || 0) + 1, addressId: addressId || '', existing: existing || null }, addressError: '', addressSaving: false });
+}
+async function submitCustomerProfileAddress(profileId, addressId) {
+  const form = document.getElementById('profileAddressForm');
+  if (!form || profileDetailView.addressSaving || !profileDetailView.addressEditor) return;
+  const value = id => form.querySelector('#' + id).value;
+  const body = { contact: value('addressContact').trim(), phone: value('addressPhone').replace(/[\s-]/g, ''), region: value('addressRegion').trim(), detail: value('addressDetail').trim(), isDefault: form.querySelector('#addressIsDefault').checked };
+  if (!body.contact || !/^1\d{10}$/.test(body.phone) || !body.region || !body.detail) return publishProfileDetail({ addressError: '请填写联系人、11位手机号、所在地区及详细地址。' });
+  publishProfileDetail({ addressError: '', addressSaving: true });
+  try {
+    const res = await fetch(`${API}/staff/customers/${encodeURIComponent(profileId)}/addresses${addressId ? '/' + encodeURIComponent(addressId) : ''}`, { method: addressId ? 'PUT' : 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '地址保存失败');
+    await loadCustomerProfileAddresses(profileId); toast('地址已保存', true);
+  } catch (e) { if (profileDetailView.addressEditor) publishProfileDetail({ addressError: e.message || '地址保存失败' }); }
+  finally { publishProfileDetail({ addressSaving: false }); }
 }
 async function setCustomerProfileDefault(profileId, addressId) { try { const res = await fetch(`${API}/staff/customers/${encodeURIComponent(profileId)}/addresses/${encodeURIComponent(addressId)}/default`, { method: 'POST', headers: headers() }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '设置失败'); await loadCustomerProfileAddresses(profileId); toast('默认地址已更新', true); } catch (e) { toast(e.message || '设置失败', false); } }
 async function deleteCustomerProfileAddress(profileId, addressId) { if (!confirm('确定删除此常用地址？历史订单中的地址快照不会改变。')) return; try { const res = await fetch(`${API}/staff/customers/${encodeURIComponent(profileId)}/addresses/${encodeURIComponent(addressId)}`, { method: 'DELETE', headers: headers() }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '删除失败'); await loadCustomerProfileAddresses(profileId); toast('地址已删除', true); } catch (e) { toast(e.message || '删除失败', false); } }
@@ -2794,27 +2792,24 @@ async function createCustomerProfile() {
 async function editCustomerProfile(id) {
   const profile = customerProfilesCache.get(id); if (!profile) return;
   showCustomerProfileDetails(id);
-  const area = document.getElementById('profileEditArea');
-  area.innerHTML = `<div class="member-detail-edit"><div class="member-card-title"><h3>编辑档案</h3><span class="member-domain-label">会员编号不可修改</span></div><div class="member-form-grid"><div><label for="editProfileName">顾客称呼</label><input id="editProfileName" data-field="name" value="${esc(profile.name)}" maxlength="80"></div><div><label for="editProfilePhone">手机号</label><input id="editProfilePhone" data-field="phone" value="${esc(profile.phone)}" maxlength="11" inputmode="numeric"></div><div><label for="editProfileStatus">档案状态</label><select id="editProfileStatus" data-field="status"><option value="active">正常</option><option value="disabled">停用</option></select></div><div class="full"><label for="editProfileAddress">联系地址</label><input id="editProfileAddress" data-field="address" value="${esc(profile.address || '')}" maxlength="200"></div><div class="full"><label for="editProfileNote">服务备注</label><input id="editProfileNote" data-field="note" value="${esc(profile.note || '')}" maxlength="200"></div></div><p class="member-field-note">停用后不再用于新的线下业务；历史档案、余额与订单不会删除。修改资料不会建立微信身份关联。</p><div class="member-form-actions"><button class="btn-line" type="button" onclick="showCustomerProfileDetails('${esc(id)}')">取消</button><button class="btn-primary" type="button" onclick="saveCustomerProfile('${esc(id)}')">保存修改</button></div></div>`;
-  area.querySelector('[data-field="status"]').value = profile.status;
-  area.querySelector('[data-field="name"]').focus();
+  // 编辑表单由 React 以非受控方式渲染（defaultValue 回显），保存时按 data-field 读 DOM；editKey 自增保证每次打开都重新回填并聚焦称呼。
+  publishProfileDetail({ editOpen: true, editSaving: false, editKey: profileDetailView.editKey + 1 });
 }
 async function saveCustomerProfile(id) {
   const area = document.getElementById('profileEditArea');
-  if (!area || area.dataset.saving === 'true') return;
+  if (!area || !profileDetailView.editOpen || profileDetailView.editSaving) return;
   const value = field => area.querySelector(`[data-field="${field}"]`).value.trim();
   const body = { name: value('name'), phone: value('phone').replace(/[\s-]/g, ''), address: value('address'), note: value('note'), status: value('status') };
   if (!body.name || !/^1\d{10}$/.test(body.phone)) return toast('请检查顾客称呼和手机号格式', false);
   const previous = customerProfilesCache.get(id);
   if (previous?.status === 'active' && body.status === 'disabled' && !confirm('停用后该档案不再用于新的线下业务。历史档案、余额与订单保留，确定停用？')) return;
-  area.dataset.saving = 'true'; area.querySelectorAll('button,input,select').forEach(b => b.disabled = true);
+  publishProfileDetail({ editSaving: true });
   try {
     const res = await fetch(`${API}/staff/customers/${encodeURIComponent(id)}`, { method: 'PUT', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json();
     if (!res.ok) throw new Error(Array.isArray(data.message) ? data.message[0] : (data.message || '保存失败'));
     toast('顾客档案已更新', true); await searchCustomerProfiles(); showCustomerProfileDetails(id);
-  } catch (e) { toast(e.message || '保存失败', false); }
-  finally { area.dataset.saving = 'false'; area.querySelectorAll('button,input,select').forEach(b => b.disabled = false); }
+  } catch (e) { toast(e.message || '保存失败', false); publishProfileDetail({ editSaving: false }); }
 }
 
 async function loadMemberLevels() {

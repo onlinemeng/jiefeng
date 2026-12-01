@@ -1,7 +1,8 @@
 // 线下会员档案：档案列表（筛选 + 提示 + 行）与「新建线下档案」表单，根挂 #memberProfilesMount（#customerProfilesCard 内）。
 // 查询、新建请求、字段校验仍在 staff.html 经典脚本中，由 jf:member-profiles 事件下发视图状态（profilesView）。
 // 筛选条与新建表单为非受控控件：值保留在 DOM，经典脚本按 id 读写（与迁移前一致，既有回归脚本的直接赋值也继续有效）。
-// #profileDetailPanel / #profileBalancePanel 仍为经典脚本 innerHTML 渲染（后续块迁移），id / class / 子元素顺序与迁移前一致。
+// #profileDetailPanel 内部由本文件第二个根渲染（档案详情 + 地址簿 + 编辑表单，见文件末尾）；#profileBalancePanel 仍为经典脚本 innerHTML 渲染（后续块迁移）。
+// id / class / 子元素顺序与迁移前一致。
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { clsx } from 'clsx'
@@ -92,5 +93,105 @@ function ProfilesShell() {
   return view ? <ProfilesCard view={view} /> : null
 }
 
+// ---------- 线下档案详情面板（第 ⑤ 块）----------
+// 根挂 #profileDetailPanel 本身：面板 hidden 仍由经典脚本切 class（hideCustomerProfileDetails / loadProfileBalance），
+// React 只渲染内部：头部 + 档案信息 + 操作按钮 + #profileAddressBook（地址簿 + #profileAddressEditor 地址表单）+ #profileEditArea（编辑表单）。
+// 地址表单与编辑表单为非受控控件（defaultValue 回显），经典脚本提交时按 id / data-field 读 DOM；key 自增保证每次打开都重新回填。
+// 与经典脚本内联的档案来源映射保持一致（经典脚本若调整需同步）。
+const PROFILE_SOURCES = { staff_web: '网页后台', staff_miniapp: '小程序工作台', import: '历史导入' }
+const formatTime = value => (typeof window.formatProfileTime === 'function' ? window.formatProfileTime(value) : String(value || '—'))
+
+function DetailItem({ label, children }) {
+  return <div className="member-detail-item"><span>{label}</span><b>{children}</b></div>
+}
+
+function AddressForm({ profileId, editor, error, saving }) {
+  const existing = editor.existing || {}
+  const close = () => callLegacy('closeProfileAddressEditor', 'jf:member-address-editor-close')
+  React.useLayoutEffect(() => { document.getElementById('addressContact')?.focus() }, [])
+  return <form id="profileAddressForm" className="member-editor" onSubmit={event => { event.preventDefault(); callLegacy('submitCustomerProfileAddress', null, profileId, editor.addressId) }}>
+    <div className="member-editor-head"><h3>{editor.addressId ? '编辑常用地址' : '新增常用地址'}</h3><button type="button" className="member-close-button" onClick={close} aria-label="关闭地址表单">×</button></div>
+    <div className="member-form-grid">
+      <div><label htmlFor="addressContact">联系人</label><input id="addressContact" maxLength={100} autoComplete="name" required defaultValue={existing.contact || ''} /></div>
+      <div><label htmlFor="addressPhone">手机号</label><input id="addressPhone" maxLength={20} inputMode="tel" autoComplete="tel" required defaultValue={existing.phone || ''} /></div>
+      <div><label htmlFor="addressRegion">所在地区（省 / 市 / 区）</label><input id="addressRegion" maxLength={100} autoComplete="address-level2" required defaultValue={existing.region || ''} /></div>
+      <div><label htmlFor="addressDetail">详细地址</label><input id="addressDetail" maxLength={200} autoComplete="street-address" required defaultValue={existing.detail || ''} /></div>
+    </div>
+    <label className="profile-consent"><input id="addressIsDefault" type="checkbox" defaultChecked={Boolean(existing.isDefault)} disabled={Boolean(existing.isDefault)} /><span>设为默认地址（首个地址自动设为默认）</span></label>
+    <p id="addressFormError" className="form-error" role="alert">{error}</p>
+    <div className="member-form-actions"><button className="btn-line" type="button" data-address-cancel="" onClick={close}>取消</button><button className="btn-primary" type="submit" disabled={saving}>保存地址</button></div>
+  </form>
+}
+
+function AddressBook({ view }) {
+  const { addresses, writable, addressEditor, addressError, addressSaving } = view
+  const profileId = view.profile.id
+  const rows = addresses.rows || []
+  let body
+  if (addresses.phase === 'loading') body = <><h3>常用地址</h3><div className="coupon-meta">正在加载地址簿…</div></>
+  else if (addresses.phase === 'error') body = <><h3>常用地址</h3><div className="coupon-meta">{addresses.message} <button className="mini-btn" type="button" onClick={() => callLegacy('loadCustomerProfileAddresses', null, profileId)}>重试</button></div></>
+  else body = <>
+    <div className="member-detail-head"><h3>常用地址</h3><button className="mini-btn" type="button" data-address-add="" disabled={!writable} onClick={() => callLegacy('editCustomerProfileAddress', null, profileId)}>新增地址</button></div>
+    {rows.length ? rows.map((address, index) => <div key={address.id} className="ops-task" data-address-row={index}>
+      <div><b>{`${address.contact}${address.isDefault ? ' · 默认地址' : ''}`}</b><small>{address.phone}</small><p>{`${address.region} ${address.detail}`}</p></div>
+      <div className="address-actions">
+        <button className="mini-btn" type="button" data-address-edit={index} disabled={!writable} onClick={() => callLegacy('editCustomerProfileAddress', null, profileId, address.id)}>编辑</button>
+        <button className="mini-btn" type="button" data-address-default={index} disabled={!writable || Boolean(address.isDefault)} onClick={() => callLegacy('setCustomerProfileDefault', null, profileId, address.id)}>设为默认</button>
+        <button className="mini-btn" type="button" data-address-delete={index} disabled={!writable} onClick={() => callLegacy('deleteCustomerProfileAddress', null, profileId, address.id)}>删除</button>
+      </div>
+    </div>) : <div className="coupon-meta">暂无结构化地址。可新增常用地址，历史订单继续使用下单时的地址快照。</div>}
+    <div id="profileAddressEditor">{addressEditor ? <AddressForm key={addressEditor.key} profileId={profileId} editor={addressEditor} error={addressError} saving={addressSaving} /> : null}</div>
+  </>
+  return <div id="profileAddressBook" className="member-detail-edit">{body}</div>
+}
+
+function ProfileEditForm({ profile, saving }) {
+  const id = profile.id
+  React.useLayoutEffect(() => { document.getElementById('editProfileName')?.focus() }, [])
+  return <div className="member-detail-edit">
+    <div className="member-card-title"><h3>编辑档案</h3><span className="member-domain-label">会员编号不可修改</span></div>
+    <div className="member-form-grid">
+      <div><label htmlFor="editProfileName">顾客称呼</label><input id="editProfileName" data-field="name" defaultValue={profile.name} maxLength={80} disabled={saving} /></div>
+      <div><label htmlFor="editProfilePhone">手机号</label><input id="editProfilePhone" data-field="phone" defaultValue={profile.phone} maxLength={11} inputMode="numeric" disabled={saving} /></div>
+      <div><label htmlFor="editProfileStatus">档案状态</label><select id="editProfileStatus" data-field="status" defaultValue={profile.status} disabled={saving}><option value="active">正常</option><option value="disabled">停用</option></select></div>
+      <div className="full"><label htmlFor="editProfileAddress">联系地址</label><input id="editProfileAddress" data-field="address" defaultValue={profile.address || ''} maxLength={200} disabled={saving} /></div>
+      <div className="full"><label htmlFor="editProfileNote">服务备注</label><input id="editProfileNote" data-field="note" defaultValue={profile.note || ''} maxLength={200} disabled={saving} /></div>
+    </div>
+    <p className="member-field-note">停用后不再用于新的线下业务；历史档案、余额与订单不会删除。修改资料不会建立微信身份关联。</p>
+    <div className="member-form-actions"><button className="btn-line" type="button" disabled={saving} onClick={() => callLegacy('showCustomerProfileDetails', null, id)}>取消</button><button className="btn-primary" type="button" disabled={saving} onClick={() => callLegacy('saveCustomerProfile', 'jf:member-profile-save', id)}>保存修改</button></div>
+  </div>
+}
+
+function ProfileDetailPanel({ view }) {
+  const profile = view.profile
+  // 迁移前经典脚本在同步 innerHTML 后 scrollIntoView；React 提交后再滚，seq 每次打开详情自增。
+  React.useLayoutEffect(() => { if (view.seq) document.getElementById('profileDetailPanel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }) }, [view.seq])
+  if (!view.open || !profile) return null
+  const status = profile.status === 'active' ? '正常' : '已停用'
+  return <>
+    <div className="member-detail-head"><div><h3>{`${profile.name} · 档案详情`}</h3><p className="member-field-note">{`${profile.memberNo} · ${status} · 独立线下身份`}</p></div><button className="member-close-button" type="button" onClick={() => callLegacy('hideCustomerProfileDetails', 'jf:member-profile-detail-close')} aria-label="关闭档案详情">×</button></div>
+    <div className="member-detail-grid">
+      <DetailItem label="顾客称呼">{profile.name}</DetailItem>
+      <DetailItem label="手机号">{profile.phone}</DetailItem>
+      <DetailItem label="会员编号">{profile.memberNo}</DetailItem>
+      <DetailItem label="档案状态">{status}</DetailItem>
+      <DetailItem label="档案来源">{PROFILE_SOURCES[profile.source] || '门店维护'}</DetailItem>
+      <DetailItem label="联系地址">{profile.address || '未填写'}</DetailItem>
+      <DetailItem label="最近更新">{formatTime(profile.updatedAt)}</DetailItem>
+    </div>
+    <p className="member-field-note">{`服务备注：${profile.note || '无'}`}<br />本详情不读取微信身份、线上积分或线上订单；余额须进入下方独立账户页。</p>
+    <div className="member-detail-actions"><button className="btn-primary" type="button" onClick={() => callLegacy('loadProfileBalance', 'jf:member-profile-balance', profile.id)}>查看余额与充值</button><button className="btn-line" type="button" onClick={() => callLegacy('editProfileTags', null, profile.id, profile.name)}>管理标签</button><button className="btn-line" type="button" onClick={() => callLegacy('editCustomerProfile', 'jf:member-profile-edit', profile.id)}>编辑档案</button></div>
+    <AddressBook view={view} />
+    <div id="profileEditArea">{view.editOpen ? <ProfileEditForm key={view.editKey} profile={profile} saving={view.editSaving} /> : null}</div>
+  </>
+}
+
+function ProfileDetailShell() {
+  const view = useView('jf:member-profile-detail', 'publishProfileDetail')
+  return view ? <ProfileDetailPanel view={view} /> : null
+}
+
 const host = document.getElementById('memberProfilesMount')
 if (host) createRoot(host).render(<ProfilesShell />)
+const detailHost = document.getElementById('profileDetailPanel')
+if (detailHost) createRoot(detailHost).render(<ProfileDetailShell />)
