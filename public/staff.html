@@ -681,17 +681,7 @@
     <div class="member-workspace hidden" id="memberWorkspaceOffline">
       <div class="member-domain-intro offline"><span class="member-domain-icon">店</span><div><h3>线下会员档案</h3><p>门店维护的顾客档案。用于线下代录订单、独立线下余额及客群服务，不代表已绑定微信。</p></div><span class="member-state-tag">CustomerProfile</span></div>
       <div class="card" id="customerProfilesCard">
-      <div class="member-card-title"><div><span class="member-eyebrow">CUSTOMER DIRECTORY</span><h3>档案列表</h3></div><button class="btn-primary member-create-button" type="button" onclick="showCustomerProfileForm()">＋ 新建线下档案</button></div>
-      <div class="member-filter-bar"><div class="member-filter-search"><label for="profileSearch">搜索档案</label><input id="profileSearch" type="search" placeholder="姓名 / 手机号 / 会员编号" autocomplete="off" maxlength="80" onkeydown="if(event.key==='Enter')searchCustomerProfiles()"></div><div><label for="profileStatusFilter">档案状态</label><select id="profileStatusFilter" onchange="searchCustomerProfiles()"><option value="">全部状态</option><option value="active">正常</option><option value="disabled">已停用</option></select></div><div><label for="profileTagFilter">客群标签</label><select id="profileTagFilter" onchange="searchCustomerProfiles()"><option value="">全部标签</option></select></div><button class="btn-primary" type="button" onclick="searchCustomerProfiles()">查询</button></div>
-      <div id="profileSearchHint" class="member-list-caption" aria-live="polite">输入关键词或选择状态、标签后查询。每次最多显示 30 条，已合并档案不展示。</div>
-      <div id="customerProfileForm" class="member-editor hidden">
-        <div class="member-editor-head"><h3>新建线下会员档案</h3><button type="button" class="member-close-button" onclick="hideCustomerProfileForm()" aria-label="关闭新建档案">×</button></div>
-        <div class="member-form-grid"><div><label for="profileName">顾客称呼 <span>必填</span></label><input id="profileName" maxlength="80" placeholder="请输入顾客称呼"></div><div><label for="profilePhone">手机号 <span>必填</span></label><input id="profilePhone" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号"></div><div class="full"><label for="profileAddress">联系地址 <span>选填</span></label><input id="profileAddress" maxlength="200" placeholder="记录顾客联系或取送地址，具体订单仍以订单地址快照为准"></div><div class="full"><label for="profileNote">服务备注 <span>选填</span></label><input id="profileNote" maxlength="200" placeholder="记录门店服务偏好，不填写证件、支付等敏感信息"></div></div>
-        <label class="profile-consent"><input id="profileConsent" type="checkbox"><span>已告知顾客手机号将用于门店会员档案，并获得其同意</span></label>
-        <div class="member-form-actions"><button class="btn-line" type="button" onclick="hideCustomerProfileForm()">取消</button><button class="btn-primary" type="button" onclick="createCustomerProfile()">保存档案</button></div>
-      </div>
-      <div class="member-list-head" aria-hidden="true"><span>会员信息</span><span>状态与标签</span><span>操作</span></div>
-      <div id="customerProfileResults" aria-live="polite"></div>
+      <div id="memberProfilesMount"></div>
       <div id="profileDetailPanel" class="member-detail-panel hidden" aria-live="polite"></div>
       <div id="profileBalancePanel" class="member-detail-panel hidden" aria-live="polite"></div>
     </div>
@@ -903,6 +893,7 @@
 <script type="module" src="staff-components/member-queries.js"></script>
 <script type="module" src="staff-components/member-rules.js"></script>
 <script type="module" src="staff-components/member-directory.js"></script>
+<script type="module" src="staff-components/member-profiles.js"></script>
 <script type="module" src="staff-components/stats-report.js"></script>
 <script type="module" src="staff-components/garment-queue.js"></script>
 <script type="module" src="staff-components/order-detail.js"></script>
@@ -2544,8 +2535,11 @@ let customerProfileSearchSeq = 0;
 let customerTagGroups = [];
 let customerProfilesCache = new Map();
 let selectedCustomerProfileId = null;
-function showCustomerProfileForm() { document.getElementById('customerProfileForm').classList.remove('hidden'); document.getElementById('profileName').focus(); }
-function hideCustomerProfileForm() { document.getElementById('customerProfileForm').classList.add('hidden'); }
+// 线下档案列表视图（React member-profiles 渲染 #memberProfilesMount）。phase: idle | loading | ready | error。
+let profilesView = { phase: 'idle', rows: null, total: 0, hint: '输入关键词或选择状态、标签后查询。每次最多显示 30 条，已合并档案不展示。', message: '', formOpen: false, saving: false, tagOptions: [], tagSeq: 0 };
+function publishProfiles(patch = {}) { profilesView = { ...profilesView, ...patch }; window.dispatchEvent(new CustomEvent('jf:member-profiles', { detail: profilesView })); }
+function showCustomerProfileForm() { publishProfiles({ formOpen: true }); document.getElementById('profileName').focus(); }
+function hideCustomerProfileForm() { publishProfiles({ formOpen: false }); }
 function hideCustomerProfileDetails() {
   ++profileBalanceRequestSeq;
   ++offlineLedgerRequestSeq;
@@ -2711,7 +2705,7 @@ async function loadCustomerTags() {
     const data = await res.json(); if (!res.ok) throw new Error(data.message || '标签加载失败');
     customerTagGroups = data || [];
     const active = customerTagGroups.filter(g => g.status === 'active');
-    document.getElementById('profileTagFilter').innerHTML = '<option value="">全部标签</option>' + active.flatMap(g => (g.tags || []).filter(t => t.status === 'active').map(t => `<option value="${esc(t.id)}">${esc(g.name)} · ${esc(t.name)}</option>`)).join('');
+    publishProfiles({ tagOptions: active.flatMap(g => (g.tags || []).filter(t => t.status === 'active').map(t => ({ id: t.id, label: `${g.name} · ${t.name}` }))), tagSeq: profilesView.tagSeq + 1 });
     publishRules({ tagGroups: customerTagGroups, tagError: '' });
   } catch (e) { publishRules({ tagError: e.message || '标签加载失败' }); }
 }
@@ -2765,9 +2759,7 @@ async function searchCustomerProfiles() {
   if ((!tagId && !status && q.length < 2) || q.length > 80) return toast(tagId ? '查询内容不能超过80字' : '请输入 2–80 个字符，或选择状态、标签后查询', false);
   const seq = ++customerProfileSearchSeq;
   hideCustomerProfileDetails();
-  const box = document.getElementById('customerProfileResults');
-  box.textContent = '正在查询档案…';
-  document.getElementById('profileSearchHint').textContent = '';
+  publishProfiles({ phase: 'loading', rows: null, hint: '' });
   try {
     const params = new URLSearchParams(); if (q) params.set('q', q); if (tagId) params.set('tagId', tagId); if (status) params.set('status', status);
     const res = await fetch(`${API}/staff/customers?${params.toString()}`, { headers: headers() });
@@ -2775,9 +2767,8 @@ async function searchCustomerProfiles() {
     if (!res.ok) throw new Error(Array.isArray(data.message) ? data.message[0] : (data.message || '查询失败'));
     if (seq !== customerProfileSearchSeq) return;
     customerProfilesCache = new Map(data.profiles.map(p => [p.id, p]));
-    document.getElementById('profileSearchHint').textContent = `找到 ${data.total} 条线下档案${data.total >= 30 ? '，已显示最近更新的 30 条，可缩小查询范围' : ''}。点击“详情”查看完整信息与操作。`;
-    box.innerHTML = data.profiles.length ? data.profiles.map(p => `<div class="customer-profile-row" data-profile="${esc(p.id)}" data-name="${esc(p.name)}" data-member-no="${esc(p.memberNo)}" data-status="${esc(p.status)}" data-tag-ids="${esc(JSON.stringify((p.tags || []).map(a => a.tag.id)))}"><div class="customer-profile-main"><b>${esc(p.name)}</b><span>${esc(p.memberNo)} · ${esc(p.phone)}</span><small>${esc(p.address || '未填写联系地址')}<br>${esc(p.note || '无服务备注')}</small></div><div><span class="member-profile-status ${p.status === 'active' ? '' : 'disabled'}">${p.status === 'active' ? '正常' : '已停用'}</span><div class="member-tag-list">${(p.tags || []).map(a => `<span class="member-tag">${esc(a.tag.group.name)} · ${esc(a.tag.name)}</span>`).join('') || '<span class="member-field-note">未分类</span>'}</div></div><div class="ext-row"><button class="mini-btn ok" type="button" onclick="showCustomerProfileDetails('${esc(p.id)}')">详情</button><button class="mini-btn" type="button" onclick="editCustomerProfile('${esc(p.id)}')">编辑</button><button class="mini-btn" type="button" onclick="loadProfileBalance('${esc(p.id)}')">余额与充值</button></div></div>`).join('') : '<div class="order-empty">没有找到符合条件的线下档案。<br>可调整筛选条件，或确认手机号后新建档案。</div>';
-  } catch (e) { if (seq === customerProfileSearchSeq) box.textContent = e.message || '查询失败，请重新查询'; }
+    publishProfiles({ phase: 'ready', rows: data.profiles, total: data.total, hint: `找到 ${data.total} 条线下档案${data.total >= 30 ? '，已显示最近更新的 30 条，可缩小查询范围' : ''}。点击“详情”查看完整信息与操作。` });
+  } catch (e) { if (seq === customerProfileSearchSeq) publishProfiles({ phase: 'error', rows: null, message: e.message || '查询失败，请重新查询' }); }
 }
 async function createCustomerProfile() {
   if (customerProfileSaving) return;
@@ -2789,8 +2780,7 @@ async function createCustomerProfile() {
   if (!name || !/^1\d{10}$/.test(phone)) return toast('请填写顾客称呼和有效手机号', false);
   if (!consentConfirmed) return toast('请确认已获得顾客同意', false);
   customerProfileSaving = true;
-  const button = document.querySelector('#customerProfileForm button[onclick="createCustomerProfile()"]');
-  if (button) { button.disabled = true; button.textContent = '保存中…'; }
+  publishProfiles({ saving: true });
   try {
     const res = await fetch(`${API}/staff/customers`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ name, phone, address, note, consentConfirmed }) });
     const data = await res.json();
@@ -2799,7 +2789,7 @@ async function createCustomerProfile() {
     document.getElementById('profileName').value = ''; document.getElementById('profilePhone').value = ''; document.getElementById('profileAddress').value = ''; document.getElementById('profileNote').value = ''; document.getElementById('profileConsent').checked = false;
     hideCustomerProfileForm(); toast(`线下档案已创建：${data.memberNo}`, true); await searchCustomerProfiles(); showCustomerProfileDetails(data.id);
   } catch (e) { toast(e.message || '保存失败', false); }
-  finally { customerProfileSaving = false; if (button) { button.disabled = false; button.textContent = '保存档案'; } }
+  finally { customerProfileSaving = false; publishProfiles({ saving: false }); }
 }
 async function editCustomerProfile(id) {
   const profile = customerProfilesCache.get(id); if (!profile) return;
