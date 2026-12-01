@@ -894,6 +894,7 @@
 <script type="module" src="staff-components/member-rules.js"></script>
 <script type="module" src="staff-components/member-directory.js"></script>
 <script type="module" src="staff-components/member-profiles.js"></script>
+<script type="module" src="staff-components/member-balance.js"></script>
 <script type="module" src="staff-components/stats-report.js"></script>
 <script type="module" src="staff-components/garment-queue.js"></script>
 <script type="module" src="staff-components/order-detail.js"></script>
@@ -2603,6 +2604,10 @@ async function deleteCustomerProfileAddress(profileId, addressId) { if (!confirm
 let profileBalanceRequestSeq = 0;
 let offlineLedgerRequestSeq = 0;
 function balanceMoney(fenValue) { return '¥' + (Number(fenValue || 0) / 100).toFixed(2); }
+// 线下余额面板视图（React 渲染 #profileBalancePanel 内部；面板 hidden 仍由经典脚本切 class）。
+// phase: idle | loading | ready | noaccount | error；ledger: { phase, page, pageSize, totalPages, total, rows, message, requestedPage }。
+let balanceView = { open: false, profileId: '', name: '', memberNo: '', phase: 'idle', account: null, message: '', rechargeKey: '', rechargeReadOnly: false, rechargeBusy: false, ledger: { phase: 'idle', page: 1, pageSize: 10, totalPages: 0, total: 0, rows: [], message: '', requestedPage: 1 } };
+function publishBalance(patch = {}) { balanceView = { ...balanceView, ...patch }; window.dispatchEvent(new CustomEvent('jf:member-balance', { detail: balanceView })); }
 function profileIdempotencyKey(profileId) {
   const storageKey = `jf_staff_recharge_key:${profileId}`;
   const existing = sessionStorage.getItem(storageKey);
@@ -2621,71 +2626,64 @@ async function loadProfileBalance(profileId, name, memberNo) {
   panel.classList.remove('hidden');
   document.getElementById('profileDetailPanel').classList.add('hidden');
   selectedCustomerProfileId = profileId;
-  panel.innerHTML = `<div class="member-detail-head"><div><h3>${esc(name)} · ${esc(memberNo)}</h3><p class="member-field-note">线下独立余额账户</p></div><button class="member-close-button" type="button" onclick="hideCustomerProfileDetails()" aria-label="关闭余额详情">×</button></div><div class="coupon-meta">正在读取账户与流水…</div>`;
+  const idleLedger = { phase: 'idle', page: 1, pageSize: 10, totalPages: 0, total: 0, rows: [], message: '', requestedPage: 1 };
+  const recharge = { rechargeKey: profileIdempotencyKey(profileId), rechargeReadOnly: customerProfilesCache.get(profileId)?.status === 'disabled', rechargeBusy: false };
+  publishBalance({ open: true, profileId, name, memberNo, phase: 'loading', account: null, message: '', ...recharge, ledger: idleLedger });
   try {
     const res = await fetch(`${API}/staff/member-accounts/by-customer/${encodeURIComponent(profileId)}`, { headers: headers() });
     const data = await res.json();
     if (!res.ok) throw new Error(Array.isArray(data.message) ? data.message[0] : (data.message || '余额读取失败'));
     if (seq !== profileBalanceRequestSeq) return;
     const account = data.account;
-    if (!account) {
-      panel.innerHTML = `<div class="sec-title">${esc(name)} · ${esc(memberNo)} · 统一会员余额</div><div class="coupon-meta">账户尚未开户。首次充值将建立独立线下余额账户，不会关联或合并微信身份。</div>` + profileRechargeForm(profileId, name, memberNo);
-      return;
-    }
-    panel.innerHTML = `<div class="member-detail-head"><div><h3>${esc(name)} · ${esc(memberNo)}</h3><p class="member-field-note">当前余额 <b>${balanceMoney(account.currentBalanceFen)}</b> · 账户${account.status === 'active' ? '正常' : '不可用'} · 版本 ${Number(account.version) || 0}</p></div><button class="member-close-button" type="button" onclick="hideCustomerProfileDetails()" aria-label="关闭余额详情">×</button></div><div class="member-boundary-note"><strong>线下独立账本</strong><span>仅展示此 CustomerProfile 有效链接账户的流水，不按手机号查询或合并线上会员资产。充值仅在门店实际收款后登记。</span></div>` + profileRechargeForm(profileId, name, memberNo) + `<div class="member-detail-head offline-ledger-heading"><div><h3>会员余额流水</h3><p class="member-field-note">充值、消费、退款与调整的完整账务记录</p></div><div class="ext-row"><select id="offlineLedgerType" aria-label="流水类型" onchange="loadOfflineBalanceLedger('${esc(profileId)}',1)"><option value="">全部类型</option><option value="opening">期初余额</option><option value="recharge">充值</option><option value="spend">消费</option><option value="refund">退款</option><option value="grant">赠送</option><option value="adjust">人工调整</option><option value="reversal">冲正</option></select><select id="offlineLedgerPageSize" aria-label="每页流水数" onchange="loadOfflineBalanceLedger('${esc(profileId)}',1)"><option value="10">10 条</option><option value="20">20 条</option><option value="50">50 条</option></select></div></div><div id="offlineBalanceLedgerList" aria-live="polite"><div class="order-loading">正在读取余额流水…</div></div>`;
+    if (!account) return publishBalance({ phase: 'noaccount' });
+    publishBalance({ phase: 'ready', account });
     await loadOfflineBalanceLedger(profileId, 1);
   } catch (e) {
-    if (seq === profileBalanceRequestSeq) panel.innerHTML = `<div class="sec-title">${esc(name)} · 统一会员余额</div><div class="coupon-meta">${esc(e.message || '余额读取失败')}</div><button class="mini-btn" type="button" onclick="loadProfileBalance('${esc(profileId)}')">重试</button>`;
+    if (seq === profileBalanceRequestSeq) publishBalance({ phase: 'error', message: e.message || '余额读取失败' });
   }
 }
 async function loadOfflineBalanceLedger(profileId, page = 1) {
-  const box = document.getElementById('offlineBalanceLedgerList');
-  if (!box || selectedCustomerProfileId !== profileId) return;
+  if (!balanceView.open || selectedCustomerProfileId !== profileId) return;
   const requestedPage = Math.max(1, Number(page) || 1);
   const pageSize = document.getElementById('offlineLedgerPageSize')?.value || '10';
   const type = document.getElementById('offlineLedgerType')?.value || '';
   const params = new URLSearchParams({ page: String(requestedPage), pageSize });
   if (type) params.set('type', type);
   const seq = ++offlineLedgerRequestSeq;
-  box.innerHTML = '<div class="order-loading">正在查询余额流水…</div>';
+  publishBalance({ ledger: { phase: 'loading', page: requestedPage, pageSize: Number(pageSize) || 10, totalPages: 0, total: 0, rows: [], message: '', requestedPage } });
   try {
     const res = await fetch(`${API}/staff/member-accounts/by-customer/${encodeURIComponent(profileId)}/ledger?${params}`, { headers: headers() });
     const data = await res.json();
     if (!res.ok) throw new Error(Array.isArray(data.message) ? data.message[0] : (data.message || '流水查询失败'));
     if (seq !== offlineLedgerRequestSeq || selectedCustomerProfileId !== profileId) return;
+    // 行数据在经典侧算好（金额 / 类型文案 / 来源 / 操作人），React 只负责排版。
     const rows = (data.items || []).map(row => {
       const delta = Number(row.deltaFen);
-      const source = row.orderNo ? `订单 ${row.orderNo}` : (row.sourceId || row.sourceType || '—');
-      return '<tr>' +
-        `<td><span class="online-ledger-delta ${delta >= 0 ? 'positive' : 'negative'}">${delta > 0 ? '+' : ''}${balanceMoney(delta)}</span></td>` +
-        `<td><b>${esc(ONLINE_LEDGER_TYPES[row.type] || row.type)}</b>${row.status !== 'posted' ? '<small>' + esc(row.status) + '</small>' : ''}</td>` +
-        `<td><b>${balanceMoney(row.balanceBeforeFen)} → ${balanceMoney(row.balanceAfterFen)}</b></td>` +
-        `<td><b>${esc(source)}</b><small>${esc(row.note || '无备注')}${row.channel ? ' · ' + esc(row.channel) : ''}</small></td>` +
-        `<td><b>${esc(row.operatorName || '系统')}</b><small>${esc(row.operatorId || '')}</small></td>` +
-        `<td>${esc(formatProfileTime(row.createdAt))}</td></tr>`;
-    }).join('');
-    const table = rows ? '<div class="online-ledger-table-wrap"><table class="online-ledger-table offline-ledger-table"><thead><tr><th>变动金额</th><th>变动类型</th><th>变动前 → 变动后</th><th>关联订单 / 备注</th><th>操作人</th><th>变动时间</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : `<div class="order-empty">${data.total ? '当前页没有记录，请返回上一页。' : '此线下会员暂无符合条件的余额流水。'}</div>`;
-    box.innerHTML = table + `<div class="online-ledger-pagination"><span>共 ${Number(data.total) || 0} 条 · 第 ${data.totalPages ? data.page : 0}/${Number(data.totalPages) || 0} 页 · 每页 ${Number(data.pageSize) || 10} 条</span><div><button class="btn-line" type="button" ${data.page <= 1 || !data.totalPages ? 'disabled' : ''} onclick="loadOfflineBalanceLedger('${esc(profileId)}',${Math.max(1, data.page - 1)})">上一页</button><button class="btn-line" type="button" ${data.page >= data.totalPages ? 'disabled' : ''} onclick="loadOfflineBalanceLedger('${esc(profileId)}',${data.page + 1})">下一页</button></div></div>`;
+      return {
+        delta: delta > 0 ? `+${balanceMoney(delta)}` : balanceMoney(delta), deltaClass: delta >= 0 ? 'positive' : 'negative',
+        type: ONLINE_LEDGER_TYPES[row.type] || row.type, status: row.status !== 'posted' ? row.status : '',
+        range: `${balanceMoney(row.balanceBeforeFen)} → ${balanceMoney(row.balanceAfterFen)}`,
+        source: row.orderNo ? `订单 ${row.orderNo}` : (row.sourceId || row.sourceType || '—'),
+        note: `${row.note || '无备注'}${row.channel ? ' · ' + row.channel : ''}`,
+        operator: row.operatorName || '系统', operatorId: row.operatorId || '',
+        time: formatProfileTime(row.createdAt)
+      };
+    });
+    publishBalance({ ledger: { phase: 'ready', page: data.totalPages ? data.page : 0, pageSize: Number(data.pageSize) || 10, totalPages: Number(data.totalPages) || 0, total: Number(data.total) || 0, rows, message: '', requestedPage } });
   } catch (e) {
     if (seq !== offlineLedgerRequestSeq) return;
-    box.innerHTML = `<div class="order-error"><span>${esc(e.message || '余额流水查询失败')}</span><button class="mini-btn" type="button" onclick="loadOfflineBalanceLedger('${esc(profileId)}',${requestedPage})">重试</button></div>`;
+    publishBalance({ ledger: { phase: 'error', page: requestedPage, pageSize: Number(pageSize) || 10, totalPages: 0, total: 0, rows: [], message: e.message || '余额流水查询失败', requestedPage } });
   }
-}
-function profileRechargeForm(profileId, name, memberNo) {
-  const profile = customerProfilesCache.get(profileId);
-  if (profile?.status === 'disabled') return '<div class="member-boundary-note"><strong>档案已停用</strong><span>可查看历史余额与流水，但不能新增充值。恢复档案后方可继续业务。</span></div>';
-  const key = profileIdempotencyKey(profileId);
-  return `<div class="customer-profile-form" data-profile-recharge="${esc(profileId)}" data-idempotency-key="${esc(key)}"><label>实收金额（元）</label><input data-recharge-amount type="number" min="0.01" max="5000" step="0.01" placeholder="1 至 5000 元"><label>收款渠道</label><select data-recharge-channel><option value="cash">现金</option><option value="wechat_offline">微信线下支付</option><option value="alipay_offline">支付宝线下支付</option><option value="other_offline">其他线下方式</option></select><label>实际收款说明</label><input data-recharge-note maxlength="200" placeholder="例如：柜台现金收款 / 交易参考号"><label class="profile-consent"><input data-recharge-confirm type="checkbox"><span>我已确认门店实际收到上述款项；此操作只登记余额，不会调用支付或退款渠道</span></label><div class="ext-row"><button class="btn-primary" type="button" onclick="submitProfileRecharge('${esc(profileId)}','${esc(name)}','${esc(memberNo)}')">确认实收并入账</button><button class="btn-line" type="button" onclick="loadProfileBalance('${esc(profileId)}','${esc(name)}','${esc(memberNo)}')">刷新</button></div></div>`;
 }
 async function submitProfileRecharge(profileId, name, memberNo) {
   const form = document.querySelector(`[data-profile-recharge="${CSS.escape(profileId)}"]`);
-  if (!form || form.dataset.busy === 'true') return;
+  if (!form || form.dataset.busy === 'true' || balanceView.rechargeBusy) return;
   const amount = Number(form.querySelector('[data-recharge-amount]').value);
   const note = form.querySelector('[data-recharge-note]').value.trim();
   if (!Number.isFinite(amount) || amount <= 0 || amount > 5000) return toast('充值金额须在 0.01 至 5000 元之间', false);
   if (!note) return toast('请填写实际收款说明', false);
   if (!form.querySelector('[data-recharge-confirm]').checked) return toast('请先确认已实际收款', false);
-  const button = form.querySelector('button'); form.dataset.busy = 'true'; button.disabled = true; button.textContent = '入账中…';
+  form.dataset.busy = 'true'; publishBalance({ rechargeBusy: true });
   try {
     const res = await fetch(`${API}/staff/member-accounts/by-customer/${encodeURIComponent(profileId)}/recharges`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ amountFen: Math.round(amount * 100), channel: form.querySelector('[data-recharge-channel]').value, note, idempotencyKey: form.dataset.idempotencyKey }) });
     const data = await res.json();
@@ -2694,7 +2692,7 @@ async function submitProfileRecharge(profileId, name, memberNo) {
     toast('已按实际收款登记会员余额', true);
     await loadProfileBalance(profileId, name, memberNo);
   } catch (e) { toast(e.message || '充值入账失败', false); }
-  finally { form.dataset.busy = 'false'; if (button.isConnected) { button.disabled = false; button.textContent = '确认实收并入账'; } }
+  finally { form.dataset.busy = 'false'; publishBalance({ rechargeBusy: false }); }
 }
 
 async function loadCustomerTags() {
