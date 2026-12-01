@@ -675,33 +675,8 @@
     <div class="member-workspace" id="memberWorkspaceOnline">
     <div class="member-domain-intro"><span class="member-domain-icon">线</span><div><h3>线上会员运营</h3><p>以已登录的小程序用户为准。可按用户 ID 或线上订单号定位，管理会员资格、积分及线上储值。</p></div><span class="member-state-tag">微信 User</span></div>
     <div id="memberQueriesMount"></div>
-    <div class="card" id="onlineMemberDirectoryCard">
-      <div class="member-card-title"><div><span class="member-eyebrow">ONLINE DIRECTORY</span><h3>线上会员目录与详情</h3></div><span class="member-domain-label">仅 User</span></div>
-      <div class="member-filter-bar">
-        <div class="member-filter-search"><label for="onlineMemberQuery">会员搜索</label><input id="onlineMemberQuery" maxlength="80" placeholder="用户 ID / 昵称 / 手机号" autocomplete="off" onkeydown="if(event.key==='Enter')loadOnlineMembers(1)"></div>
-        <div><label for="onlineMemberLevel">等级</label><select id="onlineMemberLevel"><option value="">全部等级</option><option value="0">普通会员</option><option value="1">银卡</option><option value="2">金卡</option><option value="3">黑金</option></select></div>
-        <div><label for="onlineMemberStatus">取送服务状态</label><select id="onlineMemberStatus"><option value="">全部状态</option><option value="member">服务有效</option><option value="non_member">未开通 / 已过期</option></select></div>
-        <div><label for="onlineMemberStart">注册开始</label><input id="onlineMemberStart" type="date"></div><div><label for="onlineMemberEnd">注册结束</label><input id="onlineMemberEnd" type="date"></div>
-        <button class="btn-primary" type="button" onclick="loadOnlineMembers(1)">查询</button>
-      </div>
-      <p class="member-field-note">等级按有效门店设置、近12个月已支付消费及最高单次储值取高；取送服务状态按开通有效期筛选。注册日期和展示时间均为北京时间。</p>
-      <div id="onlineMemberDirectory" aria-live="polite"><div class="order-empty">输入条件查询线上会员。此处只显示微信 User，不混入线下档案。</div></div>
-      <div id="onlineMemberDetail" class="member-detail-panel hidden" aria-live="polite"></div>
-    </div>
-    <div class="card" id="onlineBalanceLedgerCard">
-      <div class="member-card-title"><div><span class="member-eyebrow">BALANCE LEDGER</span><h3>会员余额流水</h3></div><span class="member-domain-label">线上</span></div>
-      <p class="member-field-note">完整记录充值、赠送、消费、退款及人工调整。仅查询线上 User 账户，不按手机号合并线下会员流水。</p>
-      <div class="member-filter-bar online-ledger-filters">
-        <div class="member-filter-search"><label for="ledgerMember">会员</label><input id="ledgerMember" maxlength="80" placeholder="用户 ID / 昵称 / 手机号" autocomplete="off" onkeydown="if(event.key==='Enter')loadOnlineBalanceLedger(1)"></div>
-        <div><label for="ledgerStartAt">开始时间</label><input id="ledgerStartAt" type="datetime-local"></div>
-        <div><label for="ledgerEndAt">结束时间</label><input id="ledgerEndAt" type="datetime-local"></div>
-        <div><label for="ledgerType">变动类型</label><select id="ledgerType"><option value="">全部类型</option><option value="opening">期初余额</option><option value="recharge">充值</option><option value="bonus">奖励</option><option value="spend">消费</option><option value="refund">退款</option><option value="grant">赠送</option><option value="adjust">人工调整</option><option value="reversal">冲正</option></select></div>
-        <div><label for="ledgerPageSize">每页</label><select id="ledgerPageSize" onchange="loadOnlineBalanceLedger(1)"><option value="10">10 条</option><option value="20" selected>20 条</option><option value="50">50 条</option></select></div>
-        <button class="btn-primary" type="button" onclick="loadOnlineBalanceLedger(1)">查询</button><button class="btn-line" type="button" onclick="exportOnlineBalanceLedger()">导出</button><button class="btn-line" type="button" onclick="clearOnlineBalanceLedgerFilters()">重置</button>
-      </div>
-      <div id="onlineLedgerReportSummary" class="coupon-meta" aria-live="polite">对账报告尚未查询。</div>
-      <div id="onlineBalanceLedgerList" aria-live="polite"><div class="order-empty">设置筛选条件后查询余额流水；会员留空可查询全部线上会员。</div></div>
-    </div>
+    <div class="card" id="onlineMemberDirectoryCard"></div>
+    <div class="card" id="onlineBalanceLedgerCard"></div>
     </div>
     <div class="member-workspace hidden" id="memberWorkspaceOffline">
       <div class="member-domain-intro offline"><span class="member-domain-icon">店</span><div><h3>线下会员档案</h3><p>门店维护的顾客档案。用于线下代录订单、独立线下余额及客群服务，不代表已绑定微信。</p></div><span class="member-state-tag">CustomerProfile</span></div>
@@ -927,6 +902,7 @@
 <script type="module" src="staff-components/offline-order-form.js"></script>
 <script type="module" src="staff-components/member-queries.js"></script>
 <script type="module" src="staff-components/member-rules.js"></script>
+<script type="module" src="staff-components/member-directory.js"></script>
 <script type="module" src="staff-components/stats-report.js"></script>
 <script type="module" src="staff-components/garment-queue.js"></script>
 <script type="module" src="staff-components/order-detail.js"></script>
@@ -3060,6 +3036,14 @@ function clearOnlineBalanceLedgerFilters() {
   document.getElementById('ledgerPageSize').value = '20';
   loadOnlineBalanceLedger(1);
 }
+/** 线上会员目录的视图状态，供 React（staff-ui/member-directory.jsx）渲染列表 / 分页 / 详情面板；挂载重发用。
+ * 筛选条为非受控控件，值仍在 DOM（loadOnlineMembers 按 id 读取）。detail.open 单独记录面板显隐：
+ * 关闭后仍在途的详情请求只更新内容、不重新展开面板（与原实现一致）。phase: idle | loading | ready | error。 */
+let onlineDirectoryView = { phase: 'idle', page: 1, items: [], total: 0, totalPages: 0, message: '', detail: { open: false, phase: 'idle', userId: '', message: '', data: null } };
+function publishOnlineDirectory(patch = {}) {
+  onlineDirectoryView = { ...onlineDirectoryView, ...patch };
+  window.dispatchEvent(new CustomEvent('jf:member-directory', { detail: onlineDirectoryView }));
+}
 let onlineMemberRequestSeq = 0;
 async function loadOnlineMembers(page = 1) {
   const params = new URLSearchParams({ page: String(page), pageSize: '20' });
@@ -3072,35 +3056,39 @@ async function loadOnlineMembers(page = 1) {
   if (start) params.set('startAt', start);
   if (end) params.set('endAt', end);
   const seq = ++onlineMemberRequestSeq;
-  const box = document.getElementById('onlineMemberDirectory');
-  box.innerHTML = '<div class="order-loading">正在查询线上会员…</div>';
+  publishOnlineDirectory({ phase: 'loading', page });
   try {
     const res = await fetch(`${API}/staff/online-members?${params}`, { headers: headers() });
     const data = await res.json(); if (!res.ok) throw new Error(data.message || '查询失败'); if (seq !== onlineMemberRequestSeq) return;
-    if (!data.items.length) { box.innerHTML = '<div class="order-empty">没有找到符合条件的线上会员。</div>'; return; }
-    box.innerHTML = `<div class="coupon-meta">共 ${data.total} 位 · 第 ${data.page}/${Math.max(1, data.totalPages)} 页</div>` + data.items.map(user => `<div class="customer-profile-row"><div class="customer-profile-main"><b>${esc(user.nickname || '未设置昵称')}</b><span>${esc(user.id)} · ${esc(user.phone || '未授权手机号')}</span><small>注册 ${esc(formatProfileTime(user.createdAt))}</small></div><div><span class="member-profile-status ${user.status === 'member' ? '' : 'disabled'}">${user.status === 'member' ? '取送服务有效' : '取送未开通/已过期'}</span><div class="member-tag-list"><span class="member-tag">${esc(user.levelName)}</span><span class="member-tag">${Number(user.points || 0)} 积分</span></div></div><div><button class="mini-btn ok" type="button" onclick="loadOnlineMemberDetail('${esc(user.id)}')">会员详情</button></div></div>`).join('') + (data.totalPages > 1 ? `<div class="online-ledger-pagination"><span>第 ${data.page}/${data.totalPages} 页</span><div><button class="btn-line" ${data.page <= 1 ? 'disabled' : ''} onclick="loadOnlineMembers(${data.page - 1})">上一页</button><button class="btn-line" ${data.page >= data.totalPages ? 'disabled' : ''} onclick="loadOnlineMembers(${data.page + 1})">下一页</button></div></div>` : '');
-  } catch (e) { if (seq === onlineMemberRequestSeq) box.innerHTML = `<div class="order-empty">${esc(e.message || '查询失败')} <button class="mini-btn" type="button" onclick="loadOnlineMembers(${page})">重试</button></div>`; }
+    // 空结果不显示分页（与原实现一致）；重试沿用本次请求的页码。
+    publishOnlineDirectory({ phase: 'ready', page: data.page, items: data.items, total: data.total, totalPages: data.totalPages });
+  } catch (e) { if (seq === onlineMemberRequestSeq) publishOnlineDirectory({ phase: 'error', page, message: e.message || '查询失败' }); }
 }
 let onlineMemberDetailSeq = 0;
 async function loadOnlineMemberDetail(userId) {
   const seq = ++onlineMemberDetailSeq;
-  const panel = document.getElementById('onlineMemberDetail'); panel.classList.remove('hidden'); panel.innerHTML = '<div class="order-loading">正在读取会员详情…</div>';
+  publishOnlineDirectory({ detail: { ...onlineDirectoryView.detail, open: true, phase: 'loading', userId, message: '', data: null } });
   try {
     const res = await fetch(`${API}/staff/online-members/${encodeURIComponent(userId)}`, { headers: headers() }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '详情加载失败');
     if (seq !== onlineMemberDetailSeq) return;
-    const user = data.user; const summary = data.summary;
-    panel.innerHTML = `<div class="member-detail-head"><div><h3>${esc(user.nickname || '未设置昵称')} · 线上会员详情</h3><p class="member-field-note">${esc(user.id)} · ${esc(user.phone || '未授权手机号')} · ${esc(user.levelName)} · 注册 ${esc(formatProfileTime(user.createdAt))}</p></div><button type="button" class="member-close-button" onclick="this.closest('.member-detail-panel').classList.add('hidden')">×</button></div><div class="member-detail-grid"><div class="member-detail-item"><span>会员状态</span><b>${user.status === 'member' ? '取送服务有效' : '取送未开通 / 已过期'}</b></div><div class="member-detail-item"><span>有效期至</span><b>${esc(user.freePickupUntil ? formatProfileTime(user.freePickupUntil) : '—')}</b></div><div class="member-detail-item"><span>统一余额</span><b>${balanceMoney(summary.balanceFen)} · ${esc(summary.balanceStatus)}</b></div><div class="member-detail-item"><span>积分</span><b>${Number(summary.points || 0)} · ${summary.pointsRecordCount} 条记录</b></div><div class="member-detail-item"><span>有效储值卡</span><b>${summary.activeStoredCardCount} 张 · ${balanceMoney(summary.activeStoredBalanceFen)}</b></div></div><h4>近期订单与服务状态</h4>${data.recentOrders.length ? data.recentOrders.map(order => `<div class="flow-row"><span>${esc(order.orderNo)}</span><span>${esc(order.status)} · ${esc(order.payStatus)}</span><span>${balanceMoney(order.paidFen)}</span><span>${esc(formatProfileTime(order.createdAt))}</span><small>${(order.serviceRecords || []).map(item => `${esc(item.status)} ${esc(formatProfileTime(item.createdAt))}`).join(' · ')}</small></div>`).join('') : '<div class="coupon-meta">暂无近期订单。</div>'}<h4>储值卡</h4>${data.storedCards.length ? data.storedCards.map(card => `<div class="flow-row"><span>${balanceMoney(card.amountFen)} 面值</span><span>余额 ${balanceMoney(card.balanceFen)}</span><span>${esc(card.status)}</span><span>${esc(formatProfileTime(card.createdAt))}</span></div>`).join('') : '<div class="coupon-meta">暂无储值卡。</div>'}<h4>近期积分记录</h4>${data.pointsRecords.length ? data.pointsRecords.map(row => `<div class="flow-row"><span>${esc(row.scene)}</span><span>${row.delta > 0 ? '+' : ''}${row.delta} 分</span><span>变后 ${row.balanceAfter}</span><span>${esc(row.orderNo || row.remark || '')} · ${esc(formatProfileTime(row.createdAt))}</span></div>`).join('') : '<div class="coupon-meta">暂无积分记录。</div>'}`;
-  } catch (e) { if (seq !== onlineMemberDetailSeq) return; panel.innerHTML = `<div class="order-empty">${esc(e.message || '详情加载失败')} <button class="mini-btn" type="button" onclick="loadOnlineMemberDetail('${esc(userId)}')">重试</button></div>`; }
+    publishOnlineDirectory({ detail: { ...onlineDirectoryView.detail, phase: 'ready', userId, message: '', data } });
+  } catch (e) { if (seq !== onlineMemberDetailSeq) return; publishOnlineDirectory({ detail: { ...onlineDirectoryView.detail, phase: 'error', userId, message: e.message || '详情加载失败', data: null } }); }
 }
+function closeOnlineMemberDetail() { publishOnlineDirectory({ detail: { ...onlineDirectoryView.detail, open: false } }); }
 
+/** 线上余额流水的视图状态，供 React 渲染汇总文案 / 表格 / 分页；挂载重发用。筛选条同样为非受控控件。 */
+let onlineLedgerView = { phase: 'idle', page: 1, pageSize: 20, items: [], total: 0, totalPages: 0, message: '', summaryText: '对账报告尚未查询。' };
+function publishOnlineLedger(patch = {}) {
+  onlineLedgerView = { ...onlineLedgerView, ...patch };
+  window.dispatchEvent(new CustomEvent('jf:member-ledger', { detail: onlineLedgerView }));
+}
 async function loadOnlineBalanceLedger(page = 1) {
   const requestedPage = Math.max(1, Number(page) || 1);
   const params = onlineLedgerParams();
-  params.set('page', String(requestedPage)); params.set('pageSize', document.getElementById('ledgerPageSize').value);
+  const pageSize = document.getElementById('ledgerPageSize').value;
+  params.set('page', String(requestedPage)); params.set('pageSize', pageSize);
   const seq = ++onlineLedgerRequestSeq;
-  const box = document.getElementById('onlineBalanceLedgerList');
-  box.innerHTML = '<div class="order-loading">正在查询余额流水…</div>';
-  document.getElementById('onlineLedgerReportSummary').textContent = '正在按当前筛选条件汇总…';
+  publishOnlineLedger({ phase: 'loading', page: requestedPage, pageSize, summaryText: '正在按当前筛选条件汇总…' });
   try {
     const res = await fetch(`${API}/staff/member-accounts/online-ledger?${params.toString()}`, { headers: headers() });
     const data = await res.json();
@@ -3109,31 +3097,12 @@ async function loadOnlineBalanceLedger(page = 1) {
     const reportRes = await fetch(`${API}/staff/member-accounts/online-ledger/report?${params.toString()}`, { headers: headers() });
     const report = await reportRes.json(); if (!reportRes.ok) throw new Error(report.message || '对账汇总加载失败');
     if (seq !== onlineLedgerRequestSeq) return;
-    document.getElementById('onlineLedgerReportSummary').textContent = `当前门店（单门店范围）· 已入账流水 ${report.summary.count} 条 · 充值 ${balanceMoney(report.summary.rechargeFen)} · 消费 ${balanceMoney(report.summary.spendFen)} · 退款 ${balanceMoney(report.summary.refundFen)} · 净变动 ${balanceMoney(report.summary.netDeltaFen)} · 北京时间；可导出最多10000条。`;
-    if (!data.items.length) {
-      box.innerHTML = `<div class="order-empty">${data.total ? '当前页没有记录，请返回上一页。' : '没有符合筛选条件的线上会员余额流水。'}</div>` +
-        (data.totalPages > 1 ? `<div class="online-ledger-pagination"><span>共 ${data.total} 条 · 第 ${data.page}/${data.totalPages} 页</span><div><button class="btn-line" type="button" onclick="loadOnlineBalanceLedger(${Math.max(1, data.page - 1)})">上一页</button></div></div>` : '');
-      return;
-    }
-    const rows = data.items.map(row => {
-      const delta = Number(row.deltaFen);
-      const name = row.nickname || '线上会员';
-      const order = row.orderNo ? `订单 ${row.orderNo}` : (row.sourceId || row.sourceType || '—');
-      return '<tr>' +
-        `<td><b>${esc(name)}</b><small>${esc(row.userId || '—')}${row.phone ? '<br>' + esc(row.phone) : ''}</small></td>` +
-        `<td><span class="online-ledger-delta ${delta >= 0 ? 'positive' : 'negative'}">${delta > 0 ? '+' : ''}${balanceMoney(delta)}</span></td>` +
-        `<td><b>${esc(ONLINE_LEDGER_TYPES[row.type] || row.type)}</b>${row.status !== 'posted' ? '<small>' + esc(row.status) + '</small>' : ''}</td>` +
-        `<td><b>${balanceMoney(row.balanceBeforeFen)} → ${balanceMoney(row.balanceAfterFen)}</b></td>` +
-        `<td><b>${esc(order)}</b><small>${esc(row.note || '无备注')}</small></td>` +
-        `<td><b>${esc(row.operatorName || '系统')}</b><small>${esc(row.operatorId || '')}</small></td>` +
-        `<td>${esc(formatProfileTime(row.createdAt))}</td></tr>`;
-    }).join('');
-    box.innerHTML = '<div class="online-ledger-table-wrap"><table class="online-ledger-table"><thead><tr><th>会员信息</th><th>变动金额</th><th>变动类型</th><th>变动前 → 变动后</th><th>关联订单 / 备注</th><th>操作人</th><th>变动时间</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      `<div class="online-ledger-pagination"><span>共 ${data.total} 条 · 第 ${data.page}/${data.totalPages} 页 · 每页 ${data.pageSize} 条</span><div><button class="btn-line" type="button" ${data.page <= 1 ? 'disabled' : ''} onclick="loadOnlineBalanceLedger(${data.page - 1})">上一页</button><button class="btn-line" type="button" ${data.page >= data.totalPages ? 'disabled' : ''} onclick="loadOnlineBalanceLedger(${data.page + 1})">下一页</button></div></div>`;
+    const summaryText = `当前门店（单门店范围）· 已入账流水 ${report.summary.count} 条 · 充值 ${balanceMoney(report.summary.rechargeFen)} · 消费 ${balanceMoney(report.summary.spendFen)} · 退款 ${balanceMoney(report.summary.refundFen)} · 净变动 ${balanceMoney(report.summary.netDeltaFen)} · 北京时间；可导出最多10000条。`;
+    // 空页（无记录但总数不为 0）由 React 渲染“返回上一页”的单键分页，与原实现一致。
+    publishOnlineLedger({ phase: 'ready', page: data.page, pageSize: data.pageSize, items: data.items, total: data.total, totalPages: data.totalPages, summaryText });
   } catch (e) {
     if (seq !== onlineLedgerRequestSeq) return;
-    document.getElementById('onlineLedgerReportSummary').textContent = '当前筛选的对账报告未能完成，请重试。';
-    box.innerHTML = `<div class="order-error"><span>${esc(e.message || '余额流水查询失败')}</span><button class="mini-btn" type="button" onclick="loadOnlineBalanceLedger(${requestedPage})">重试</button></div>`;
+    publishOnlineLedger({ phase: 'error', page: requestedPage, message: e.message || '余额流水查询失败', summaryText: '当前筛选的对账报告未能完成，请重试。' });
   }
 }
 
