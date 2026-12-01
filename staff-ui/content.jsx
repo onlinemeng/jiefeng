@@ -3,7 +3,7 @@
 //（version：#ctVersion 文案；avatar：null 尚未加载 / '' 无头像 / URL；banners、notices：null 尚未加载 / [] / 数组）。
 // 门店信息与页面内容输入、公告输入均为非受控控件：经典 loadContent / publishNotices / addNotice 按 id 读写 .value。
 // Banner 行输入非受控（defaultValue），onInput 回写经典 updateBannerField；上传期间经典直接改 input.disabled / .value。
-// 公告文案沿用经典 innerHTML 语义（原版即按 HTML 渲染），未在此处改变行为。
+// 公告文案按纯文本渲染并转义（用户决定：原版 innerHTML 注入是有意的行为变更，更安全）。
 // id / class / 子元素顺序与迁移前一致。
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -72,7 +72,7 @@ function NoticeCard({ view }) {
   const list = view.notices
   return <div className="card">
     <div className="sec-title">首页公告（最多 5 条，小程序首页轮播展示）</div>
-    <div id="ctNotices">{list && list.length === 0 ? <div className="coupon-meta">暂无公告</div> : (list || []).map((n, i) => <div className="notice-row" key={n.id != null ? n.id : i}><span dangerouslySetInnerHTML={{ __html: n.text }} /><button className="mini-btn warn" onClick={() => callLegacy('removeNotice', null, i)}>删除</button></div>)}</div>
+    <div id="ctNotices">{list && list.length === 0 ? <div className="coupon-meta">暂无公告</div> : (list || []).map((n, i) => <div className="notice-row" key={n.id != null ? n.id : i}><span>{n.text}</span><button className="mini-btn warn" onClick={() => callLegacy('removeNotice', null, i)}>删除</button></div>)}</div>
     <div className="ext-row">
       <input id="ctText" type="text" placeholder="新公告内容（≤100字）" maxLength="100" autoComplete="off" />
       <button className="btn-primary" onClick={() => callLegacy('addNotice')}>添加</button>
