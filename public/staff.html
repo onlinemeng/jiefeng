@@ -2957,6 +2957,7 @@ async function queryPointsRecords() {
     const ov = await ovRes.json();
     const rows = await recRes.json();
     if (!recRes.ok) throw new Error(rows.message || '查询失败');
+    if (!ovRes.ok) throw new Error(ov.message || '查询失败');
     publishMemberQuery({ pointsResult: { uid, points: ov.points ?? null, rows } });
   } catch (e) {
     publishMemberQuery({ pointsResult: null });

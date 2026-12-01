@@ -125,7 +125,7 @@ async function main() {
         const body = options.body ? JSON.parse(options.body) : null;
         window.mqCalls.push({ path: decodeURIComponent(parsed.pathname), search: parsed.search, method, body });
         // 只让“结果接口”失败，模拟积分明细 / 流水 / 余额接口返回错误。
-        if (window.mqErrorOnce && /points-records|recharges|stored-overview/.test(parsed.pathname)) { window.mqErrorOnce = false; return json({ message: '专项模拟查询失败' }, 503); }
+        if (window.mqErrorOnce && (window.mqErrorPattern || /points-records|recharges|stored-overview/).test(parsed.pathname)) { window.mqErrorOnce = false; return json({ message: '专项模拟查询失败' }, 503); }
         if (parsed.pathname.endsWith('/orders/JF-FIXTURE-GRANT')) return json({ userId: 'fixture-user' });
         if (parsed.pathname.endsWith('/membership/grant')) return json({ freePickupUntil: '2027-03-01T00:00:00Z' });
         if (parsed.pathname.endsWith('/stored-cards')) { window.mqIssued += 1; return json({ amountFen: body.amountFen }); }
@@ -244,6 +244,23 @@ async function main() {
       { path: '/api/staff/marketing/stored-overview/fixture-user', search: '', method: 'GET', body: null }
     ]);
     // 受控输入在失败后仍保留；重复查询成功后恢复结果。
+    await page.evaluate(() => { window.mqEmpty = false; });
+    await mqCalls();
+    await page.click(`${POINTS} .member-search-row .btn-primary`);
+    await page.waitForSelector('#pointsRecordsResult .flow-row');
+    // 积分总览接口失败同样视为失败（基线只检查明细接口，总览 503 时会把失败响应当成功结果渲染）。
+    await page.evaluate(() => { window.mqErrorOnce = true; window.mqErrorPattern = /\/points\/fixture-user$/; });
+    await page.click(`${POINTS} .member-search-row .btn-primary`);
+    await page.waitForFunction(() => memberQueryView.pointsResult === null && document.querySelector('#msg')?.textContent === '专项模拟查询失败');
+    assert.equal(await page.$eval('#pointsRecordsResult', el => el.innerHTML), '');
+    assert.deepEqual(await mqCalls(), [
+      { path: '/api/staff/orders/JF-FIXTURE-GRANT', search: '', method: 'GET', body: null },
+      { path: '/api/staff/marketing/points/fixture-user', search: '', method: 'GET', body: null },
+      { path: '/api/staff/marketing/points-records/fixture-user', search: '', method: 'GET', body: null },
+      { path: '/api/staff/orders/JF-FIXTURE-GRANT', search: '', method: 'GET', body: null },
+      { path: '/api/staff/marketing/points/fixture-user', search: '', method: 'GET', body: null },
+      { path: '/api/staff/marketing/points-records/fixture-user', search: '', method: 'GET', body: null }
+    ]);
     await page.click(`${STORED} > .btn-primary`);
     await page.waitForSelector('#storedResult .stored-balance');
     assert.equal(await page.$eval('#storedKey', el => el.value), 'fixture-user');
