@@ -127,6 +127,28 @@ async function main() {
     await page.waitForFunction(() => !document.getElementById('staffBalanceSummary').textContent.includes('正在查询'));
     assert.equal(await page.$eval('#staffBalanceSummary', el => el.textContent), '档案余额账户不可用'); // 内存后端无余额账户
     assert.equal(await page.$eval('#staffBalancePayBtn', el => el.disabled), true);
+    // 模拟有余额的账户：摘要变为可用、按钮可点；点击 → 二次确认 → POST pay-balance（此处桩返回失败以验证链路而不消耗订单）。
+    const balanceStub = { status: 'active', balanceFen: order.payableFen + 23800, payableFen: order.payableFen, canPay: true };
+    const payCalls = [];
+    await page.setRequestInterception(true);
+    page.on('request', req => {
+      const url = req.url();
+      if (url.endsWith(`/staff/orders/${order.id}/balance`)) return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(balanceStub) });
+      if (url.endsWith(`/staff/orders/${order.id}/pay-balance`)) { payCalls.push(req.method()); return req.respond({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: '模拟扣款失败' }) }); }
+      return req.continue();
+    });
+    await page.evaluate(id => loadStaffOrderBalance(id), order.id);
+    await page.waitForFunction(() => !document.getElementById('staffBalancePayBtn').disabled);
+    assert.ok((await page.$eval('#staffBalanceSummary', el => el.textContent)).endsWith(`本单应付 ¥${(order.payableFen / 100).toFixed(2)}`));
+    await page.click('#staffBalancePayBtn');
+    // 请求拦截开启时 puppeteer 的 waitForFunction 轮询不可靠，这里用显式轮询读取页面状态。
+    const poll = async (fn, arg) => { for (let n = 0; n < 60; n++) { if (await page.evaluate(fn, arg)) return; await new Promise(resolve => setTimeout(resolve, 100)); } throw new Error('poll timeout'); };
+    await poll(() => document.getElementById('msg').textContent.includes('模拟扣款失败'));
+    assert.deepEqual(payCalls, ['POST']);
+    // 支付失败后订单重载：余额框重新挂载并重新查询，按钮恢复可点。
+    await poll(() => !orderActionBusy && document.getElementById('staffBalanceSummary') && !document.getElementById('staffBalanceSummary').textContent.includes('正在查询') && !document.getElementById('staffBalancePayBtn').disabled);
+    assert.ok((await page.$eval('#staffBalanceSummary', el => el.textContent)).includes('档案可用余额'));
+    page.removeAllListeners('request'); await page.setRequestInterception(false);
     await page.evaluate(() => { document.getElementById('offlinePayAmount').value = '1.00'; });
     await page.click('#offlinePaySubmit');
     await new Promise(resolve => setTimeout(resolve, 300));

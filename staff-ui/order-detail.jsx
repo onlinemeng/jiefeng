@@ -73,8 +73,15 @@ function OrderActions({ order, isGroupOrder, offline }) {
   // 余额摘要由经典脚本查询后直接写入 #staffBalanceSummary / #staffBalancePayBtn。
   // 必须等这两个节点挂载后再查：经典 loadOrder 派发事件时 React 尚未提交 DOM，在那里调用会因节点不存在而静默跳过，页面永远停在“正在查询”。
   const balanceBox = offline && order.payStatus === 'unpaid' && order.status === 'pending_pay' && Boolean(order.customerProfileId)
-  React.useEffect(() => {
-    if (balanceBox && document.getElementById('staffBalanceSummary')) callLegacy('loadStaffOrderBalance', null, order.id)
+  // 余额摘要与按钮可用性完全由经典脚本 loadStaffOrderBalance / payStaffOrderBalance 通过 DOM 控制。
+  // 这里不能渲染 disabled 属性：React 派发点击时只看自己 props 里的 disabled，经典脚本把 DOM 的 disabled 改回 false 后，
+  // 按钮看起来可点，但 React 仍按“禁用”丢弃点击（曾导致余额支付按钮点不动）。
+  React.useLayoutEffect(() => {
+    if (!balanceBox) return
+    const button = document.getElementById('staffBalancePayBtn')
+    if (!document.getElementById('staffBalanceSummary')) return
+    if (button) button.disabled = true
+    callLegacy('loadStaffOrderBalance', null, order.id)
   }, [balanceBox, order.id])
   return <>
     {(order.nextStatuses || []).map(next => <button key={next.status} type="button" className={next.status === 'exception' || next.status === 'cancelled' ? 'btn-line' : 'btn-gold'} onClick={() => callLegacy('advanceOrder', null, next.status, next.statusText)}>{advanceLabel(order, next)}</button>)}
@@ -82,7 +89,7 @@ function OrderActions({ order, isGroupOrder, offline }) {
       {order.customerProfileId ? <div className="offline-payment-box">
         <b>会员余额支付</b>
         <div className="muted" style={{ margin: '8px 0' }} id="staffBalanceSummary">正在查询档案余额…</div>
-        <button type="button" className="btn-gold" id="staffBalancePayBtn" disabled onClick={() => callLegacy('payStaffOrderBalance', null, order.id)}>余额支付</button>
+        <button type="button" className="btn-gold" id="staffBalancePayBtn" aria-label="会员余额支付" onClick={() => callLegacy('payStaffOrderBalance', null, order.id)}>余额支付</button>
       </div> : null}
       <div className="offline-payment-box">
         <label>登记实际线下收款</label>
