@@ -1076,13 +1076,7 @@ button:not(:disabled):not(.tab-btn) { transition: color var(--ui-fast), backgrou
 #tab-order #orderInfoCard { background: linear-gradient(180deg, #fff, #fdfcf9); }
 #tab-order #orderInfoCard .order-timeline { gap: 6px; }
 #tab-order #orderInfoCard .order-timeline span { border: 1px solid #e5e9ee; }
-#tab-order #orderInfoCard #oActions button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-#tab-order #orderInfoCard #oActions button::after { content: '›'; margin-left: auto; font-size: 18px; font-weight: 400; }
+#tab-order #orderInfoCard #oActions button { display: flex; align-items: center; justify-content: center; text-align: center; padding-left: 16px; padding-right: 16px; }
 #tab-order .order-empty { min-height: 150px; }
 @media (max-width: 768px) {
   #tab-order .order-list-heading { padding-bottom: 13px; }
