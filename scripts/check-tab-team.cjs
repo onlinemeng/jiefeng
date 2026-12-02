@@ -2,9 +2,7 @@
 // Runs only against the isolated in-memory --serve endpoint: node scripts/check-tabs-web.cjs http://127.0.0.1:<port>/staff.html [tab]
 const { open } = require('./lib/tab-diag.cjs');
 module.exports = async function runTab(target) {
-  const d = await open('team'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG } = d;   let dismissNext = false; 
-  page.on('dialog', async d => { dialogs.push(d.message()); try { if (dismissNext) await d.dismiss(); else await d.accept(); } catch {} });
-  const CARDS_HTML = '<div class="card"><label>授权店员（顾客需先登录过一次小程序；可用其订单号定位用户）</label><input id="teamKey" type="text" placeholder="订单号（JF开头）或用户ID" autocomplete="off"><div class="ext-row"><input id="teamName" type="text" placeholder="店员姓名，如：小张" maxlength="20" autocomplete="off"><button class="btn-primary" type="button">授权</button></div><div class="coupon-meta">授权后，店员在小程序「我的」页会看到「店员工作台」入口；重复授权 = 改名/恢复在职。</div></div>'
+  const d = await open('team'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG, setDialogPlan, clearDialogs } = d;const CARDS_HTML = '<div class="card"><label>授权店员（顾客需先登录过一次小程序；可用其订单号定位用户）</label><input id="teamKey" type="text" placeholder="订单号（JF开头）或用户ID" autocomplete="off"><div class="ext-row"><input id="teamName" type="text" placeholder="店员姓名，如：小张" maxlength="20" autocomplete="off"><button class="btn-primary" type="button">授权</button></div><div class="coupon-meta">授权后，店员在小程序「我的」页会看到「店员工作台」入口；重复授权 = 改名/恢复在职。</div></div>'
     + '<div class="card"><label>店员名单</label><div id="teamList"><div class="coupon-meta">加载中…</div></div></div>';
   const rowsSig = () => page.$$eval('#teamList .notice-row', ns => ns.map(n => n.innerHTML.replace(/ style="[^"]*"/g, '').replace(/ type="button"/g, '')));
   try {
@@ -43,11 +41,10 @@ module.exports = async function runTab(target) {
     eq(await page.$$eval('#teamList .notice-row > span:nth-of-type(2)', ns => ns.map(n => n.style.marginTop)), ['0px', '0px']);
     check('structure (2 cards), initial 加载中…, switchTab loads list: row markup / status class / button class+text', true);
     // Toggle: confirm text, dismiss → nothing; accept → POST, toast, reload; failure toasts keep list.
-    await page.evaluate(() => { window.calls = []; window.toasts = []; }); dialogs.length = 0; dismissNext = true;
+    await page.evaluate(() => { window.calls = []; window.toasts = []; }); clearDialogs(); await setDialogPlan([{ action: 'dismiss' }]);
     await page.click('#teamList .notice-row:nth-child(1) .mini-btn'); await settled(); await settled();
-    assert.deepEqual(dialogs, ['确认停用店员「小张」？停用后其立即无法使用店员工作台。']);
+    assert.deepEqual(dialogs, ['confirm: 确认停用店员「小张」？停用后其立即无法使用店员工作台。 → dismiss']);
     assert.equal(await page.evaluate(() => window.calls.length), 0);
-    dismissNext = false;
     await page.click('#teamList .notice-row:nth-child(1) .mini-btn');
     await page.waitForFunction(() => window.calls.length === 2); await settled();
     eq(await page.evaluate(() => window.calls), [{ kind: 'toggle', id: 's1', body: { status: 'disabled' } }, { kind: 'load' }]);
@@ -56,11 +53,11 @@ module.exports = async function runTab(target) {
       '<span><b>小张</b> <span class="coupon-meta">（uid-100）</span></span><span class="status status-used">已停用</span><button class="mini-btn ok">恢复</button>',
       '<span><b>李四</b> <span class="coupon-meta">（uid-200）</span></span><span class="status status-used">已停用</span><button class="mini-btn ok">恢复</button>'
     ]);
-    dialogs.length = 0;
+    clearDialogs();
     await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.toggleFail = true; });
     await page.click('#teamList .notice-row:nth-child(2) .mini-btn');
     await page.waitForFunction(() => window.toasts.length === 1); await settled();
-    assert.deepEqual(dialogs, ['确认恢复店员「李四」？']);
+    assert.deepEqual(dialogs, ['confirm: 确认恢复店员「李四」？ → accept']);
     eq(await page.evaluate(() => window.calls), [{ kind: 'toggle', id: 's2', body: { status: 'active' } }]);
     eq(await page.evaluate(() => window.toasts), [['操作失败', false]]);
     assert.equal(await page.$$eval('#teamList .notice-row .status-used', ns => ns.length), 2, 'failure keeps list');

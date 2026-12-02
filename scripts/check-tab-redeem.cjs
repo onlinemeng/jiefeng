@@ -2,9 +2,7 @@
 // Runs only against the isolated in-memory --serve endpoint: node scripts/check-tabs-web.cjs http://127.0.0.1:<port>/staff.html [tab]
 const { open } = require('./lib/tab-diag.cjs');
 module.exports = async function runTab(target) {
-  const d = await open('redeem'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG } = d;   let dismissNext = false; 
-  page.on('dialog', async d => { dialogs.push(d.message()); try { if (dismissNext) await d.dismiss(); else await d.accept(); } catch {} });
-  // Structural signature: tag + sorted attributes (inline on* handlers excluded — React uses delegation; type=button excluded — React adds it, no <form> here) + non-whitespace text.
+  const d = await open('redeem'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG, setDialogPlan, clearDialogs } = d;// Structural signature: tag + sorted attributes (inline on* handlers excluded — React uses delegation; type=button excluded — React adds it, no <form> here) + non-whitespace text.
   try {
     await page.setViewport({ width: 1440, height: 1000 });
     await page.goto(target.href, { waitUntil: 'networkidle0' });
@@ -95,11 +93,10 @@ module.exports = async function runTab(target) {
     // Redeem cancel → no request; accept → POST by code, toast, card hidden, input cleared + focused.
     await page.$eval('#code', el => { el.value = ''; }); await page.type('#code', 'JF-Q-1'); await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.getElementById('cName').textContent === '床品四件套 <团购>'); await settled();
-    await page.evaluate(() => { window.calls = []; window.toasts = []; }); dialogs.length = 0; dismissNext = true;
+    await page.evaluate(() => { window.calls = []; window.toasts = []; }); clearDialogs(); await setDialogPlan([{ action: 'dismiss' }]);
     await page.click('#redeemBtn'); await settled(); await settled();
-    assert.deepEqual(dialogs, ['确认核销该券？核销后不可恢复。']);
+    assert.deepEqual(dialogs, ['confirm: 确认核销该券？核销后不可恢复。 → dismiss']);
     assert.equal(await page.evaluate(() => window.calls.length), 0);
-    dismissNext = false;
     await page.click('#redeemBtn');
     await page.waitForFunction(() => document.getElementById('couponCard').classList.contains('hidden')); await settled();
     eq(await page.evaluate(() => window.calls), [{ kind: 'redeem', code: 'JF-Q-1', method: 'POST' }]);

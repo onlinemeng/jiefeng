@@ -1096,3 +1096,45 @@ button:not(:disabled):not(.tab-btn) { transition: color var(--ui-fast), backgrou
   .main { max-width: none; padding: 0; }
   .card { box-shadow: none; break-inside: avoid; }
 }
+
+/* ---------- 统一确认 / 输入对话框（jfConfirm / jfPrompt） ---------- */
+.jf-dialog-root { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; padding: 20px; }
+.jf-dialog-backdrop { position: absolute; inset: 0; background: rgb(16 29 45 / 42%); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); opacity: 1; transition: opacity 220ms var(--ui-ease); }
+.jf-dialog-root.jf-dialog-enter .jf-dialog-backdrop, .jf-dialog-root.jf-dialog-leave .jf-dialog-backdrop { opacity: 0; }
+.jf-dialog {
+  position: relative; width: min(440px, 100%); display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 18px;
+  padding: 24px 24px 20px; background: var(--ui-surface); color: var(--ui-text);
+  border: 1px solid var(--ui-line); border-radius: 16px; box-shadow: 0 24px 60px rgb(16 29 45 / 22%), 0 2px 6px rgb(16 29 45 / 8%);
+  transform: translateY(0) scale(1); opacity: 1; transition: transform 240ms var(--ui-ease), opacity 200ms var(--ui-ease);
+}
+.jf-dialog-root.jf-dialog-enter .jf-dialog { transform: translateY(14px) scale(.965); opacity: 0; }
+.jf-dialog-root.jf-dialog-leave { pointer-events: none; } /* 淡出期间不再拦截下层点击 */
+.jf-dialog-root.jf-dialog-leave .jf-dialog { transform: translateY(8px) scale(.98); opacity: 0; }
+.jf-dialog-mark { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: var(--ui-accent-soft); color: var(--ui-accent); }
+.jf-dialog-mark svg { width: 24px; height: 24px; }
+.jf-dialog.is-danger .jf-dialog-mark { background: #fbeeea; color: var(--ui-danger); }
+.jf-dialog.is-prompt .jf-dialog-mark { background: #eaf0f6; color: var(--ui-focus); }
+.jf-dialog-main { min-width: 0; }
+.jf-dialog-title { margin: 2px 0 6px; font-size: 17px; font-weight: 700; letter-spacing: .2px; color: var(--ui-brand); }
+.jf-dialog-message { font-size: 14px; line-height: 1.7; color: var(--ui-muted); white-space: pre-line; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+.jf-dialog.is-danger .jf-dialog-message { color: var(--ui-text); }
+.jf-dialog-field { display: block; margin-top: 14px; padding: 10px 12px 8px; border: 1px solid var(--ui-control); border-radius: 10px; background: var(--ui-soft); }
+.jf-dialog-field:focus-within { border-color: var(--ui-focus); box-shadow: 0 0 0 3px rgb(65 107 148 / 15%); background: #fff; }
+.jf-dialog-label { display: block; font-size: 12px; color: var(--ui-muted); margin-bottom: 4px; }
+.jf-dialog-input { width: 100%; border: 0; background: transparent; font-size: 15px; color: var(--ui-text); padding: 2px 0; outline: none; }
+.jf-dialog-count { display: block; text-align: right; font-size: 11px; color: var(--ui-muted); font-variant-numeric: tabular-nums; }
+.jf-dialog-count:empty { display: none; }
+.jf-dialog-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+.jf-dialog-btn { width: auto; min-width: 96px; height: 40px; padding: 0 18px; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.jf-dialog-btn:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.jf-dialog-ok { border: 1px solid transparent; }
+.jf-dialog-danger { background: var(--ui-danger); color: #fff; box-shadow: 0 2px 3px rgb(163 61 50 / 20%); }
+.jf-dialog-danger:hover { background: #8c3229; }
+@media (prefers-reduced-motion: reduce) { .jf-dialog, .jf-dialog-backdrop { transition: none; } }
+@media (max-width: 620px) {
+  .jf-dialog-root { place-items: end center; padding: 0; }
+  .jf-dialog { width: 100%; border-radius: 18px 18px 0 0; grid-template-columns: 1fr; gap: 12px; padding: 22px 20px calc(18px + env(safe-area-inset-bottom)); }
+  .jf-dialog-root.jf-dialog-enter .jf-dialog { transform: translateY(24px); }
+  .jf-dialog-actions { margin-top: 6px; }
+  .jf-dialog-btn { flex: 1; }
+}

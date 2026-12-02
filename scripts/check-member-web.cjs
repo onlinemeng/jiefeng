@@ -1,6 +1,7 @@
 // Browser acceptance against the isolated in-memory --serve endpoint only.
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { driveDialogs } = require('./lib/dialog-driver.cjs');
 const puppeteer = require(require.resolve('puppeteer-core', { paths: [path.resolve(__dirname, '..'), 'C:/Users/Admin/.workbuddy/binaries/node/workspace'] }));
 const target = new URL(process.argv[2] || '');
 assert.ok(['127.0.0.1', 'localhost'].includes(target.hostname), 'Only a local isolated server is allowed');
@@ -9,7 +10,7 @@ async function main() {
   const page = await browser.newPage(); const errors = [];
   const profilePhone = '136' + String(Date.now()).slice(-8);
   page.on('pageerror', error => errors.push(error.message));
-  page.on('dialog', dialog => dialog.accept());
+  driveDialogs(page, { defaultPromptText: '' }); // 确认框默认接受；输入框默认清空（= 不修改名称/颜色）
   try {
     await page.setViewport({ width: 1440, height: 1000 });
     await page.goto(target.href, { waitUntil: 'networkidle0' });

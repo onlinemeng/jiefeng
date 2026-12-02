@@ -2,8 +2,7 @@
 // Runs only against the isolated in-memory --serve endpoint: node scripts/check-tabs-web.cjs http://127.0.0.1:<port>/staff.html [tab]
 const { open } = require('./lib/tab-diag.cjs');
 module.exports = async function runTab(target) {
-  const d = await open('content'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG } = d;   let plan = [];
-  page.on('dialog', async d => { const step = plan.shift() || { action: 'accept' }; dialogs.push(d.type() + ': ' + d.message() + ' → ' + step.action); try { if (step.action === 'dismiss') await d.dismiss(); else await d.accept(step.text || ''); } catch {} });
+  const d = await open('content'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG, setDialogPlan, clearDialogs } = d;
   // JSON-string compare (eq): puppeteer 25 may return arrays from another realm, which defeats deepStrictEqual.
   const CARDS_HTML = '<div class="card"><div class="sec-title">门店信息</div><div id="ctVersion" class="coupon-meta"></div><div class="brand-grid"><div class="brand-avatar-box"><label>门店头像</label><img id="brandAvatarPreview" class="brand-avatar" src="" alt="门店头像"><label class="mini-btn g-photo-btn" style="margin-top:10px">上传头像\n            <input type="file" accept="image/*" hidden onchange="uploadBrandAvatar(this)"></label><button class="mini-btn warn" type="button" onclick="clearBrandAvatar()">移除头像</button></div><div class="brand-fields"><label>门店名称（≤20字，必填）</label><input id="brandName" type="text" placeholder="如：洁丰洗衣" maxlength="20" autocomplete="off"><label>分店名（≤20字，必填）</label><input id="brandStore" type="text" placeholder="如：望京店" maxlength="20" autocomplete="off"><label>营业时间（≤20字，必填）</label><input id="brandHours" type="text" placeholder="如：9:00-21:00" maxlength="20" autocomplete="off"><label>营业状态</label><select id="brandIsOpen"><option value="1">营业中</option><option value="0">已打烊</option></select><div class="coupon-meta">提示：头像为可选项；未上传时小程序端显示默认文字 Logo。</div></div></div><label>门店地址（≤100字，必填，小程序「门店」分区展示）</label><input id="storeAddress" type="text" placeholder="如：朝阳区望京街道xx路12号" maxlength="100" autocomplete="off"><label>门店电话（≤30字，必填）</label><input id="storePhone" type="text" placeholder="如：010-xxxx xxxx" maxlength="30" autocomplete="off"></div>'
     + '<div class="card"><div class="sec-title">首页 Banner（最多 5 条）</div><div id="ctBanners"></div><button class="btn-line" type="button" onclick="addBanner()">+ 添加 Banner</button></div>'
@@ -167,13 +166,13 @@ module.exports = async function runTab(target) {
     await publish(); await settled();
     await lastToast(['Banner #3 标题过长', false]);
     await typeVal('#ctBanners .banner-row:nth-child(3) .b-title', 'B3');
-    await page.evaluate(() => { window.toasts = []; }); dialogs.length = 0; plan = [{ type: 'confirm', action: 'dismiss' }];
+    await page.evaluate(() => { window.toasts = []; }); clearDialogs(); await setDialogPlan([{ type: 'confirm', action: 'dismiss' }]);
     await publish(); await settled(); await settled();
     eq(dialogs, ['confirm: 确认发布装修配置？包含：门店信息、店铺信息、5 条 Banner、4 条公告、3 个页面内容。发布后小程序立即生效。 → dismiss']);
     assert.equal(await page.evaluate(() => window.calls.length), 0);
     check('publish validation toasts (name / address / page body / banner title missing + too long); confirm dismiss → no request', true);
     // Publish failure: array message first; network → 网络异常; success → exact body, toast v4, reload.
-    await page.evaluate(() => { window.toasts = []; plan = [{ type: 'confirm', action: 'accept' }]; window.mode.pubFail = true; });
+    await page.evaluate(() => { window.toasts = []; window.mode.pubFail = true; }); await setDialogPlan([{ action: 'accept' }]);
     await publish(); await waitCalls(1); await waitToasts(1); await settled();
     eq(await page.evaluate(() => window.toasts), [['第一条错误', false]]);
     await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.pubFail = false; window.mode.pubNetFail = true; });

@@ -4,8 +4,7 @@ const { open } = require('./lib/tab-diag.cjs');
 module.exports = async function runTab(target) {
 const fs = require('node:fs');
 const { productRow: pRow, groupRow: gRow } = require('./lib/catalog-rows.cjs');
-  const d = await open('catalog'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG } = d;   let plan = [];
-  page.on('dialog', async d => { const step = plan.shift() || { action: 'accept' }; dialogs.push(d.type() + ': ' + d.message() + ' → ' + step.action); try { if (step.action === 'dismiss') await d.dismiss(); else await d.accept(step.text || ''); } catch {} });
+  const d = await open('catalog'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG, setDialogPlan, clearDialogs } = d;
   // JSON-string compare: puppeteer 25 may return arrays from another realm, which defeats deepStrictEqual.
   const CARD_HTML = '<div class="card"><div class="catalog-toolbar"><button class="catalog-subtab active" id="catalogTabProduct">洗衣项目</button><button class="catalog-subtab" id="catalogTabGroup">团购 / 套餐</button><button class="btn-gold catalog-new" id="catalogNewBtn">+ 新增洗衣项目</button></div><div id="catalogList"><div class="coupon-meta">加载中…</div></div>'
     + '<div class="catalog-form hidden" id="productForm"><div class="sec-title" id="productFormTitle">新增洗衣项目</div><div class="catalog-grid"><div><label>分类（必选）</label><select id="pCategory"><option>干洗</option><option>水洗</option><option>熨烫</option><option>鞋包</option><option>家纺</option></select></div><div><label>商品名称（必填）</label><input id="pName" maxlength="60" placeholder="如：羽绒服（短款）"></div><div><label>图标 / 图片 URL</label><input id="pImage" maxlength="500" placeholder="emoji 或 /uploads/..."></div><div><label>价格（元，必填）</label><input id="pPrice" type="number" min="0.01" step="0.01" placeholder="42"></div><div><label>服务周期</label><input id="pCycle" maxlength="50" placeholder="约 3 天"></div><div><label>排序（小在前）</label><input id="pSort" type="number" min="0" step="1" placeholder="1"></div><div class="full"><label>列表简介</label><input id="pDesc" maxlength="300" placeholder="含去渍预处理，高端面料护理"></div><div class="full"><label>服务详情（最多 5000 字）</label><textarea id="pSectionService" maxlength="5000" placeholder="说明服务范围、处理方式与交付标准"></textarea></div><div class="full"><label>洗护流程（最多 5000 字）</label><textarea id="pSectionFlow" maxlength="5000" placeholder="按步骤填写洗护流程，可换行"></textarea></div><div class="full"><label>价格说明（最多 5000 字）</label><textarea id="pSectionPricing" maxlength="5000" placeholder="说明参考价格、可能产生的附加费用及确认方式"></textarea></div><div class="full"><label>不适用与注意事项（最多 5000 字）</label><textarea id="pSectionNotices" maxlength="5000" placeholder="填写不适用范围、风险提示和注意事项"></textarea></div></div><div class="catalog-form-actions"><button class="btn-gold">保存洗衣项目</button><button class="btn-line">取消</button></div></div>'
@@ -139,16 +138,16 @@ const { productRow: pRow, groupRow: gRow } = require('./lib/catalog-rows.cjs');
     eq(await page.evaluate(() => window.calls), [{ kind: 'products', method: 'PATCH', id: 'p1', body: { status: 'off' } }, { kind: 'products', method: 'GET' }]); await lastToast(['已下架：羽绒服 <短款>', true]);
     eq(await page.$eval('#catalogList .catalog-row:nth-child(2) .status', el => el.className + '|' + el.textContent), 'status status-used|已下架');
     eq(await page.$$eval('#catalogList .catalog-row:nth-child(2) .catalog-ops button', ns => ns.map(n => n.className + '|' + n.textContent)), ['mini-btn|编辑', 'mini-btn ok|上架', 'mini-btn warn|删除']);
-    await page.evaluate(() => { window.calls = []; window.toasts = []; }); dialogs.length = 0; plan = [{ type: 'confirm', action: 'dismiss' }];
+    await page.evaluate(() => { window.calls = []; window.toasts = []; }); clearDialogs(); await setDialogPlan([{ type: 'confirm', action: 'dismiss' }]);
     await page.evaluate(() => deleteProduct('p3')); await settled(); await settled();
     eq(dialogs, ['confirm: 确认删除洗衣项目「外套」？删除后小程序立即不可见。 → dismiss']); assert.equal(await page.evaluate(() => window.calls.length), 0);
-    await page.evaluate(() => { window.mode.delFail = true; plan = [{ type: 'confirm', action: 'accept' }]; });
+    await page.evaluate(() => { window.mode.delFail = true; }); await setDialogPlan([{ action: 'accept' }]);
     await page.evaluate(() => deleteProduct('p3')); await waitCalls(1); await settled(); await lastToast(['删除失败', false]);
-    await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.delFail = false; plan = [{ type: 'confirm', action: 'accept' }]; });
+    await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.delFail = false; }); await setDialogPlan([{ action: 'accept' }]);
     await page.evaluate(() => deleteProduct('p3')); await waitCalls(2); await settled();
     eq(await page.evaluate(() => window.calls.map(c => c.method)), ['DELETE', 'GET']); await lastToast(['洗衣项目已删除', true]);
     assert.equal(await page.$$eval('#catalogList .catalog-row', ns => ns.length), 3);
-    await page.evaluate(() => deleteProduct('nope')); await settled(); assert.equal((await dialogs).length, 3);
+    await page.evaluate(() => deleteProduct('nope')); await settled(); assert.equal(dialogs.length, 3);
     check('setProductStatus failure/success (PATCH body, toast, reload, ops flip); delete confirm dismiss/accept, failure, unknown id no dialog', true);
     // Type switch → GET groups, toolbar, rows; form open gets cancelled.
     await page.evaluate(() => { window.calls = []; window.toasts = []; }); await page.evaluate(() => newCatalogItem());
@@ -193,10 +192,10 @@ const { productRow: pRow, groupRow: gRow } = require('./lib/catalog-rows.cjs');
     await page.evaluate(() => { window.calls = []; window.toasts = []; });
     await page.evaluate(() => setGroupStatus('g1', 'soldout')); await waitCalls(2); await settled();
     eq(await page.evaluate(() => window.calls[0]), { kind: 'groups', method: 'PATCH', id: 'g1', body: { status: 'soldout' } }); await lastToast(['已标记已售罄：套餐 A', true]);
-    await page.evaluate(() => { window.calls = []; window.toasts = []; }); dialogs.length = 0; plan = [{ type: 'confirm', action: 'dismiss' }];
+    await page.evaluate(() => { window.calls = []; window.toasts = []; }); clearDialogs(); await setDialogPlan([{ type: 'confirm', action: 'dismiss' }]);
     await page.evaluate(() => deleteGroup('g2')); await settled(); await settled();
     eq(dialogs, ['confirm: 确认删除团购 / 套餐「套餐 B」？已有购买记录的套餐应下架而不是删除。 → dismiss']); assert.equal(await page.evaluate(() => window.calls.length), 0);
-    await page.evaluate(() => { plan = [{ type: 'confirm', action: 'accept' }]; });
+    await setDialogPlan([{ action: 'accept' }]);
     await page.evaluate(() => deleteGroup('g2')); await waitCalls(2); await settled(); await lastToast(['团购 / 套餐已删除', true]);
     check('group status PATCH + toast; delete confirm both ways', true);
     // Screenshots: group list, then product edit form open.

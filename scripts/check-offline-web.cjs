@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const { driveDialogs } = require('./lib/dialog-driver.cjs');
 const puppeteer = require(require.resolve('puppeteer-core', { paths: [path.resolve(__dirname, '..'), 'C:/Users/Admin/.workbuddy/binaries/node/workspace'] }));
 const target = new URL(process.argv[2] || '');
 assert.ok(['127.0.0.1', 'localhost'].includes(target.hostname), 'Only a local isolated server is allowed');
@@ -13,12 +14,43 @@ async function main() {
   const profilePhone = '139' + String(Date.now()).slice(-8);
   page.on('pageerror', error => errors.push(error.message));
   page.on('error', error => console.error('Page runtime:', error.message));
-  page.on('dialog', dialog => dialog.accept(dialog.type() === 'prompt' ? '浏览器验收已实际退还' : undefined));
+  // 确认框默认接受；输入框默认回答退款原因（统一对话框由 dialog-driver 自动应答）。
+  const { setDialogPlan } = driveDialogs(page, { defaultPromptText: '浏览器验收已实际退还' });
   /** 受控输入：全选已有内容后真实键入（代替 el.value= 直接赋值）。 */
   const typeInto = async (selector, text) => { await page.$eval(selector, el => el.select()); await page.type(selector, text); };
   try {
     await page.setViewport({ width: 1280, height: 1000 });
     await page.goto(target.href, { waitUntil: 'networkidle0' });
+    // 统一对话框（替代原生 confirm/prompt）：结构、键盘、焦点与排队。
+    {
+      await setDialogPlan([{ action: 'hold' }, { action: 'hold' }, { action: 'hold' }]); // 三个对话框均由测试手动应答
+      await page.evaluate(() => { window.__dlgResults = []; document.getElementById('staffKey').focus(); jfConfirm('键盘：Esc 取消').then(r => window.__dlgResults.push(r)); });
+      await page.waitForSelector('#jfDialogRoot .jf-dialog');
+      await page.waitForFunction(() => document.activeElement.id === 'jfDialogOk'); // 聚焦在入场动画首帧执行
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'jfDialogOk', 'confirm focuses the primary button');
+      assert.deepEqual(await page.$$eval('#jfDialogRoot .jf-dialog-actions button', bs => bs.map(b => b.textContent)), ['取消', '确认']);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.getElementById('jfDialogRoot').hidden);
+      assert.deepEqual(await page.evaluate(() => [window.__dlgResults[0], document.activeElement.id]), [false, 'staffKey'], 'Esc resolves false and restores focus');
+      await page.evaluate(() => { jfConfirm('危险：确认删除洗衣项目？').then(r => window.__dlgResults.push(r)); });
+      await page.waitForSelector('#jfDialogRoot .jf-dialog.is-danger');
+      assert.equal(await page.$eval('#jfDialogOk', b => b.className), 'jf-dialog-btn jf-dialog-ok jf-dialog-danger');
+      await page.keyboard.press('Enter'); // 焦点在确定按钮上，Enter 走原生 click
+      await page.waitForFunction(() => window.__dlgResults.length === 2 && document.getElementById('jfDialogRoot').hidden);
+      assert.equal(await page.evaluate(() => window.__dlgResults[1]), true);
+      await page.evaluate(() => { jfPrompt('请输入退款原因（1–100 字）', { maxLength: 100, value: '顾客取消' }).then(r => window.__dlgResults.push(r)); });
+      await page.waitForSelector('#jfDialogInput');
+      await page.waitForFunction(() => document.activeElement.id === 'jfDialogInput'); // 聚焦在入场动画首帧执行
+      assert.deepEqual(await page.evaluate(() => [document.activeElement.id, document.getElementById('jfDialogInput').selectionEnd, document.querySelector('.jf-dialog-count').textContent]), ['jfDialogInput', 4, '4 / 100'], 'prompt focuses input, selects prefilled value and shows counter');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => window.__dlgResults.length === 3 && document.getElementById('jfDialogRoot').hidden);
+      assert.equal(await page.evaluate(() => window.__dlgResults[2]), '顾客取消');
+      // 排队：两个对话框同时请求，第二个在第一个关闭后渲染；淡出期间不拦截下层点击。
+      const queued = await page.evaluate(async () => { const p1 = jfConfirm('第一个'); const p2 = jfConfirm('第二个'); await new Promise(r => setTimeout(r, 50)); const first = document.getElementById('jfDialogMessage').textContent; document.querySelector('[data-jf-cancel].jf-dialog-btn').click(); await p1; for (let i = 0; i < 40 && !(document.getElementById('jfDialogMessage') || {}).textContent; i++) await new Promise(r => setTimeout(r, 25)); await new Promise(r => setTimeout(r, 50)); const second = document.getElementById('jfDialogMessage').textContent; document.querySelector('#jfDialogOk').click(); return [first, second, await p2]; });
+      assert.deepEqual(queued, ['第一个', '第二个', true]);
+      assert.equal(await page.evaluate(() => typeof confirm === 'function' && /\[native code\]/.test(confirm.toString())), true, 'native confirm is untouched; business code uses jfConfirm');
+      await setDialogPlan([]);
+    }
     // 布局回归：页签容器必须由解析器留在 main 内。曾有 </section> 误写成 </div>，使商品/外部券/会员/装修/店员/数据/营销被顶出 main、
     // 落到满高 .layout 下方（切页签时整屏空白），且密钥锁定态也藏不住它们。
     const layoutPages = () => page.evaluate(() => [...document.querySelectorAll('.tab-page')].map(p => ({ id: p.id, inMain: !!p.closest('#workspace'), hidden: p.classList.contains('hidden'), top: Math.round(p.getBoundingClientRect().top) })));
@@ -422,16 +454,15 @@ async function main() {
       window.fetch = (url, options) => /\/staff\/orders\/[^/]+\/status$/.test(String(url)) && options?.method === 'POST'
         ? (window.bulkStatusCalls.push(String(url)), new Promise((resolve, reject) => { window.releaseBulk = () => window.bulkFetch(url, options).then(resolve, reject); }))
         : window.bulkFetch(url, options);
-      window.bulkConfirm = window.confirm;
       return staffOrders.findIndex(order => (order.nextStatuses || []).some(status => status.status === option));
     }, bulkOption);
     assert.ok(bulkRowIndex >= 0);
     await page.click(`#orderList .order-list-row:nth-child(${bulkRowIndex + 1}) .order-check`);
     await page.waitForFunction(() => selectedOrderIds.size === 1);
-    await page.evaluate(() => { window.confirm = () => false; });
+    await setDialogPlan([{ action: 'dismiss' }]); // 拒绝确认框
     await page.evaluate(() => bulkAdvanceOrders());
     assert.equal(await page.evaluate(() => [window.bulkStatusCalls.length, orderBulkView.busy].join()), '0,false', 'declining the confirm sends nothing');
-    await page.evaluate(() => { window.confirm = () => true; });
+    await setDialogPlan([{ action: 'accept' }]);
     await page.click('#orderListCard .order-bulk button:nth-of-type(1)');
     await page.waitForFunction(() => orderBulkView.busy && window.bulkStatusCalls.length === 1);
     assert.deepEqual(await page.$eval('#orderListCard .order-bulk button:nth-of-type(1)', button => [button.disabled, button.textContent]), [true, '处理中…']);
@@ -443,7 +474,7 @@ async function main() {
     assert.equal(await page.evaluate(() => [window.bulkStatusCalls.length, selectedOrderIds.size, orderBulkView.allSelected].join()), '1,0,false');
     const bulkToast = await page.$eval('#msg', el => el.textContent);
     assert.ok(/^(已成功流转 1 笔订单至「.+」|批量完成：成功 \d 笔，失败 1 笔。)/.test(bulkToast), bulkToast);
-    await page.evaluate(() => { window.fetch = window.bulkFetch; window.confirm = window.bulkConfirm; delete window.releaseBulk; });
+    await page.evaluate(() => { window.fetch = window.bulkFetch; delete window.releaseBulk; });
     // 分页：首页禁用上一页；页码按钮与下一页按钮均触发真实翻页。
     assert.equal(await page.$eval('#orderPagination .mini-btn:first-child', button => button.disabled), true);
     assert.equal(await page.$eval('#orderPagination .mini-btn:last-child', button => button.disabled), false);

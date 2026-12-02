@@ -2,9 +2,8 @@
 // Runs only against the isolated in-memory --serve endpoint: node scripts/check-tabs-web.cjs http://127.0.0.1:<port>/staff.html [tab]
 const { open } = require('./lib/tab-diag.cjs');
 module.exports = async function runTab(target) {
-  const d = await open('ext'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG } = d;   let plan = [];
-  // Scripted dialog plan: [{ type: 'confirm'|'prompt', action: 'accept'|'dismiss', text }]; records every dialog message.
-  page.on('dialog', async d => { const step = plan.shift() || { action: 'accept' }; dialogs.push(d.type() + ': ' + d.message() + ' → ' + step.action + (step.text !== undefined ? '(' + step.text + ')' : '')); try { if (step.action === 'dismiss') await d.dismiss(); else await d.accept(step.text || ''); } catch {} });
+  const d = await open('ext'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG, setDialogPlan, clearDialogs } = d;
+  // 对话框计划经 dialog-driver 下发：setDialogPlan([{ action: 'accept'|'dismiss', text }])；dialogs 记录 "confirm|prompt: 文案 → action(text)"。
   const CARDS_HTML = '<div class="card" id="extCard"><label>外部平台券（顾客出示美团/抖音券码，登记后请去平台商户端核销）</label><div class="ext-row"><select id="extPlatform"><option value="meituan">美团</option><option value="douyin">抖音</option></select><input id="extCode" type="text" placeholder="平台券码" autocomplete="off"></div><button class="btn-primary" type="button">登记券码</button><button class="btn-line" type="button">查看登记记录</button></div><div class="card hidden" id="extListCard"><div id="extList"></div></div>';
   const listHidden = () => page.$eval('#extListCard', el => el.classList.contains('hidden'));
   const rowsSig = () => page.$$eval('#extList .ext-item', ns => ns.map(n => n.innerHTML.replace(/ onclick="[^"]*"/g, '').replace(/ type="button"/g, '')));
@@ -94,17 +93,17 @@ module.exports = async function runTab(target) {
     await click('#extCard .btn-line');
     await page.waitForFunction(() => document.querySelectorAll('#extList .ext-item').length === 5);
     const rowOf = id => page.evaluate(i => window.ext.findIndex(x => x.id === i), id);
-    await page.evaluate(() => { window.calls = []; window.toasts = []; }); plan = [{ type: 'confirm', action: 'dismiss' }]; dialogs.length = 0;
+    await page.evaluate(() => { window.calls = []; window.toasts = []; }); await setDialogPlan([{ type: 'confirm', action: 'dismiss' }]); clearDialogs();
     await clickOps(await rowOf('e1'), 0); await settled(); await settled();
     assert.deepEqual(dialogs, ['confirm: 请确认已在美团/抖音商户端完成核销。是否关联洗护订单？ → dismiss']);
     assert.equal(await page.evaluate(() => window.calls.length), 0);
-    plan = [{ type: 'confirm', action: 'accept' }, { type: 'prompt', action: 'dismiss' }]; dialogs.length = 0;
+    await setDialogPlan([{ type: 'confirm', action: 'accept' }, { type: 'prompt', action: 'dismiss' }]); clearDialogs();
     await page.evaluate(() => { window.mode.verifyFail = true; });
     await clickOps(await rowOf('e1'), 0); await page.waitForFunction(() => window.toasts.length === 1); await settled();
     assert.deepEqual(dialogs, ['confirm: 请确认已在美团/抖音商户端完成核销。是否关联洗护订单？ → accept', 'prompt: 关联的洗护订单 ID（可留空） → dismiss']);
     eq(await page.evaluate(() => window.calls), [{ kind: 'verify', id: 'e1', body: { result: 'verified' } }]);
     eq(await page.evaluate(() => window.toasts), [['状态已变化', false]]);
-    plan = [{ type: 'confirm', action: 'accept' }, { type: 'prompt', action: 'accept', text: '   ' }]; dialogs.length = 0;
+    await setDialogPlan([{ type: 'confirm', action: 'accept' }, { type: 'prompt', action: 'accept', text: '   ' }]); clearDialogs();
     await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.verifyFail = false; });
     await clickOps(await rowOf('e1'), 0);
     await page.waitForFunction(() => window.calls.length === 2); await settled();
@@ -112,7 +111,7 @@ module.exports = async function runTab(target) {
     eq(await page.evaluate(() => window.toasts), [['已标记：已核销', true]]);
     assert.equal(await page.$eval('#extList .ext-item:nth-child(' + (await rowOf('e1') + 1) + ') .ext-head .status', el => el.className + '|' + el.textContent), 'status status-used|已核销');
     assert.equal(await page.$$eval('#extList .ext-item:nth-child(' + (await rowOf('e1') + 1) + ') .ext-ops', ns => ns.length), 0, 'verified row has no ops');
-    plan = [{ type: 'confirm', action: 'accept' }, { type: 'prompt', action: 'accept', text: ' JF-2026-9 ' }]; dialogs.length = 0;
+    await setDialogPlan([{ type: 'confirm', action: 'accept' }, { type: 'prompt', action: 'accept', text: ' JF-2026-9 ' }]); clearDialogs();
     await page.evaluate(() => { window.calls = []; window.toasts = []; });
     await clickOps(await rowOf('e' + (await page.evaluate(() => window.ext.length))), 0);
     await page.waitForFunction(() => window.calls.length === 2); await settled();
@@ -120,11 +119,11 @@ module.exports = async function runTab(target) {
     assert.equal(lastVerify.kind, 'verify'); assert.equal(lastVerify.body.result, 'verified'); assert.equal(lastVerify.body.orderId, 'JF-2026-9');
     check('verify verified: confirm dismiss/prompt dismiss paths, failure toast, success reloads + status, trimmed orderId sent', true);
     // verifyExt rejected: confirm dismiss → nothing; accept → POST; toast + reload.
-    await page.evaluate(() => { window.calls = []; window.toasts = []; }); plan = [{ type: 'confirm', action: 'dismiss' }]; dialogs.length = 0;
+    await page.evaluate(() => { window.calls = []; window.toasts = []; }); await setDialogPlan([{ type: 'confirm', action: 'dismiss' }]); clearDialogs();
     await clickOps(await rowOf('e4'), 1); await settled(); await settled();
     assert.deepEqual(dialogs, ['confirm: 确认拒绝该券？（如平台验券失败/券已使用） → dismiss']);
     assert.equal(await page.evaluate(() => window.calls.length), 0);
-    plan = [{ type: 'confirm', action: 'accept' }];
+    await setDialogPlan([{ type: 'confirm', action: 'accept' }]);
     await clickOps(await rowOf('e4'), 1);
     await page.waitForFunction(() => window.calls.length === 2); await settled();
     eq(await page.evaluate(() => window.calls), [{ kind: 'verify', id: 'e4', body: { result: 'rejected' } }, { kind: 'list' }]);
@@ -135,18 +134,18 @@ module.exports = async function runTab(target) {
     await page.$eval('#extCode', el => { el.value = 'DY-777' }); await page.evaluate(() => { window.calls = []; window.toasts = []; });
     await click('#extCard .btn-primary'); await page.waitForFunction(() => window.calls.length === 2); await settled();
     // exceptionExt: prompt dismiss / empty → nothing; reason trimmed → POST; toast; reload; failure toast.
-    await page.evaluate(() => { window.calls = []; window.toasts = []; }); plan = [{ type: 'prompt', action: 'dismiss' }]; dialogs.length = 0;
+    await page.evaluate(() => { window.calls = []; window.toasts = []; }); await setDialogPlan([{ type: 'prompt', action: 'dismiss' }]); clearDialogs();
     await clickOps(await rowOf('e6'), 2); await settled(); await settled();
     assert.deepEqual(dialogs, ['prompt: 异常原因（如：平台券码无法识别） → dismiss']);
-    plan = [{ type: 'prompt', action: 'accept', text: '   ' }];
+    await setDialogPlan([{ type: 'prompt', action: 'accept', text: '   ' }]);
     await clickOps(await rowOf('e6'), 2); await settled(); await settled();
     assert.equal(await page.evaluate(() => window.calls.length), 0);
-    plan = [{ type: 'prompt', action: 'accept', text: ' 系统识别失败 ' }];
+    await setDialogPlan([{ type: 'prompt', action: 'accept', text: ' 系统识别失败 ' }]);
     await page.evaluate(() => { window.mode.exceptionFail = true; });
     await clickOps(await rowOf('e6'), 2); await page.waitForFunction(() => window.toasts.length === 1); await settled();
     eq(await page.evaluate(() => window.calls), [{ kind: 'exception', id: 'e6', body: { reason: '系统识别失败' } }]);
     eq(await page.evaluate(() => window.toasts), [['标记失败', false]]);
-    plan = [{ type: 'prompt', action: 'accept', text: ' 系统识别失败 ' }];
+    await setDialogPlan([{ type: 'prompt', action: 'accept', text: ' 系统识别失败 ' }]);
     await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.exceptionFail = false; });
     await clickOps(await rowOf('e6'), 2);
     await page.waitForFunction(() => window.calls.length === 2); await settled();
@@ -155,7 +154,7 @@ module.exports = async function runTab(target) {
     assert.ok(e4sig.includes('<span class="status status-used">异常</span>') && e4sig.includes(' · 原因：系统识别失败</div>') && e4sig.includes('<button class="mini-btn">纠正回待核销</button>'), e4sig);
     check('exception: prompt dismiss/blank → nothing; trimmed reason → POST; failure toast; success toast + reload + reason shown', true);
     // reopenExt: no confirm; POST {} → toast + reload; failure toast.
-    await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.reopenFail = true; }); dialogs.length = 0;
+    await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.reopenFail = true; }); clearDialogs();
     await clickOps(await rowOf('e2'), 0); await page.waitForFunction(() => window.toasts.length === 1); await settled();
     eq(await page.evaluate(() => window.calls), [{ kind: 'reopen', id: 'e2', body: {} }]);
     eq(await page.evaluate(() => window.toasts), [['重开失败', false]]);

@@ -467,6 +467,8 @@
   <main class="main" id="workspace" tabindex="-1">
   <header class="workspace-bar"><div><span class="workspace-eyebrow">JIEFENG / STORE OPERATIONS</span><strong>门店工作台</strong></div><span class="workspace-context">洁丰洗衣 · 望京店</span></header>
   <div id="msg" class="msg" role="status" aria-live="polite" aria-atomic="true"></div>
+  <!-- 统一确认 / 输入对话框容器（jfConfirm / jfPrompt 动态填充） -->
+  <div id="jfDialogRoot" class="jf-dialog-root" hidden></div>
 
   <!-- 密钥设置 -->
   <div class="card" id="keyCard">
@@ -755,6 +757,104 @@ function switchMemberWorkspace(name) {
   try { sessionStorage.setItem('jf_member_workspace', name); } catch (e) {}
   window.dispatchEvent(new CustomEvent('jf:member-workspace-change', { detail: { name } }));
 }
+/* ---------- 统一确认 / 输入对话框（替代原生 confirm / prompt） ---------- */
+/* 用法：if (!(await jfConfirm('确定删除？'))) return;  const v = await jfPrompt('请输入原因', { value: '默认值', placeholder: '选填' });
+   取消时 jfConfirm 解析为 false、jfPrompt 解析为 null，与原生语义一致。同一时间只显示一个，其余排队。 */
+const JF_DIALOG_DANGER = /删除|停用|放弃|拒绝|异常|核销|退款|取消订单|不可恢复/;
+let jfDialogActive = null;
+const jfDialogQueue = [];
+function jfConfirm(message, options = {}) { return jfDialogShow({ kind: 'confirm', message, ...options }); }
+function jfPrompt(message, options = {}) { return jfDialogShow({ kind: 'prompt', message, ...options }); }
+function jfDialogShow(config) {
+  if (jfDialogActive) return new Promise(resolve => jfDialogQueue.push({ config, resolve }));
+  return new Promise(resolve => jfDialogRender(config, resolve));
+}
+function jfDialogRender(config, resolve) {
+  const root = document.getElementById('jfDialogRoot');
+  const kind = config.kind;
+  const danger = config.danger ?? (kind === 'confirm' && JF_DIALOG_DANGER.test(config.message || ''));
+  root.className = 'jf-dialog-root jf-dialog-enter';
+  root.hidden = false;
+  root.innerHTML = `
+    <div class="jf-dialog-backdrop" data-jf-cancel></div>
+    <div class="jf-dialog ${danger ? 'is-danger' : ''} ${kind === 'prompt' ? 'is-prompt' : ''}" role="${kind === 'confirm' ? 'alertdialog' : 'dialog'}" aria-modal="true" aria-labelledby="jfDialogTitle" aria-describedby="jfDialogMessage" tabindex="-1">
+      <div class="jf-dialog-mark" aria-hidden="true">${danger ? '<svg viewBox="0 0 24 24"><path d="M12 3.5 22 20H2Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9.5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17" r="1" fill="currentColor"/></svg>' : '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 11v5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="8" r="1" fill="currentColor"/></svg>'}</div>
+      <div class="jf-dialog-main">
+        <h3 class="jf-dialog-title" id="jfDialogTitle"></h3>
+        <div class="jf-dialog-message" id="jfDialogMessage"></div>
+        ${kind === 'prompt' ? `<label class="jf-dialog-field"><span class="jf-dialog-label"></span><input class="jf-dialog-input" id="jfDialogInput" autocomplete="off"><span class="jf-dialog-count"></span></label>` : ''}
+      </div>
+      <div class="jf-dialog-actions">
+        <button type="button" class="btn-line jf-dialog-btn" data-jf-cancel></button>
+        <button type="button" class="jf-dialog-btn jf-dialog-ok" id="jfDialogOk"></button>
+      </div>
+    </div>`;
+  const card = root.querySelector('.jf-dialog');
+  root.querySelector('#jfDialogTitle').textContent = config.title || (kind === 'prompt' ? '请填写信息' : danger ? '请谨慎操作' : '请确认');
+  const messageEl = root.querySelector('#jfDialogMessage');
+  messageEl.textContent = config.message || '';
+  const cancelButton = root.querySelector('[data-jf-cancel].jf-dialog-btn');
+  const okButton = root.querySelector('#jfDialogOk');
+  cancelButton.textContent = config.cancelText || '取消';
+  okButton.textContent = config.okText || (kind === 'prompt' ? '确定' : '确认');
+  okButton.classList.add(danger ? 'jf-dialog-danger' : 'btn-primary');
+  let input = null, count = null;
+  const close = result => {
+    if (!root.isConnected || root.hidden || root.classList.contains('jf-dialog-leave')) return;
+    root.classList.add('jf-dialog-leave');
+    root.classList.remove('jf-dialog-enter');
+    document.removeEventListener('keydown', onKey, true);
+    root.addEventListener('transitionend', event => { if (event.target === card) finish(); }, { once: true });
+    setTimeout(finish, 220); // 兜底：transitionend 不触发时也要结束
+    let done = false;
+    function finish() {
+      if (done) return; done = true;
+      root.hidden = true; root.innerHTML = ''; root.className = 'jf-dialog-root';
+      jfDialogActive = null;
+      if (jfDialogPreviousFocus && typeof jfDialogPreviousFocus.focus === 'function') jfDialogPreviousFocus.focus({ preventScroll: true });
+      resolve(result);
+      const next = jfDialogQueue.shift();
+      if (next) jfDialogRender(next.config, next.resolve);
+    }
+  };
+  const cancel = () => close(kind === 'confirm' ? false : null);
+  const submit = () => close(kind === 'confirm' ? true : input ? input.value : '');
+  const onKey = event => {
+    if (!root.hidden && jfDialogActive) {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); return; }
+      if (event.key === 'Enter' && !event.isComposing) {
+        // 输入框内 Enter 提交；按钮上 Enter 走原生 click，避免重复
+        if (event.target === input || (event.target !== okButton && event.target !== cancelButton)) { event.preventDefault(); event.stopPropagation(); submit(); }
+        return;
+      }
+      if (event.key === 'Tab') {
+        // 焦点圈在对话框内
+        const focusables = [input, cancelButton, okButton].filter(Boolean);
+        const index = focusables.indexOf(document.activeElement);
+        event.preventDefault();
+        (focusables[(index + (event.shiftKey ? -1 : 1) + focusables.length) % focusables.length] || card).focus();
+      }
+    }
+  };
+  const jfDialogPreviousFocus = document.activeElement;
+  if (kind === 'prompt') {
+    input = root.querySelector('#jfDialogInput');
+    count = root.querySelector('.jf-dialog-count');
+    root.querySelector('.jf-dialog-label').textContent = config.label || config.placeholder || '';
+    input.placeholder = config.placeholder || '';
+    if (config.maxLength) input.maxLength = config.maxLength;
+    if (config.inputMode) input.inputMode = config.inputMode;
+    input.value = config.value || '';
+    const updateCount = () => { if (count) count.textContent = input.maxLength > 0 ? `${input.value.length} / ${input.maxLength}` : ''; };
+    input.addEventListener('input', updateCount);
+    updateCount();
+  }
+  root.querySelectorAll('[data-jf-cancel]').forEach(el => { el.addEventListener('click', cancel); });
+  okButton.addEventListener('click', submit);
+  document.addEventListener('keydown', onKey, true);
+  jfDialogActive = { config, close };
+  requestAnimationFrame(() => { root.classList.remove('jf-dialog-enter'); (input || okButton).focus({ preventScroll: true }); if (input && input.value) input.select(); });
+}
 function toast(text, ok) {
   const m = document.getElementById('msg');
   m.textContent = text;
@@ -799,7 +899,7 @@ async function lookup() {
 }
 
 async function redeem() {
-  if (!confirm('确认核销该券？核销后不可恢复。')) return;
+  if (!await jfConfirm('确认核销该券？核销后不可恢复。')) return;
   try {
     // 二维码载荷核销仍走验签接口；券码核销走按码接口
     const res = currentPayload
@@ -1264,8 +1364,8 @@ async function saveGarmentNote(garment, note, button) {
 async function advanceOrder(status, statusText) {
   if (!currentOrder || orderActionBusy) return;
   const orderId = currentOrder.id;
-  if (!confirm(`确认将订单 ${currentOrder.orderNo} 转为「${statusText}」？`)) return;
-  orderActionBusy = true;
+  orderActionBusy = true; // 对话框不阻塞 JS：确认前先占住，避免连点弹出多个确认框；取消时释放
+  if (!await jfConfirm(`确认将订单 ${currentOrder.orderNo} 转为「${statusText}」？`)) { orderActionBusy = false; return; }
   try {
     const data = await offlineRequest(`/staff/orders/${encodeURIComponent(orderId)}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) });
     toast(`已转为：${data.statusText}`, true);
@@ -1294,8 +1394,8 @@ async function payStaffOrderBalance(orderId) {
   if (!balance.canPay || balance.status !== 'active' || Number(balance.balanceFen) < Number(balance.payableFen)) {
     toast('会员余额不足或账户不可用', false); return loadStaffOrderBalance(orderId);
   }
-  if (!confirm(`确认从此线下顾客档案会员余额扣除 ¥${(Number(balance.payableFen) / 100).toFixed(2)}？`)) return;
-  orderActionBusy = true;
+  orderActionBusy = true; // 对话框不阻塞 JS：确认前先占住，避免连点弹出多个确认框；取消时释放
+  if (!await jfConfirm(`确认从此线下顾客档案会员余额扣除 ¥${(Number(balance.payableFen) / 100).toFixed(2)}？`)) { orderActionBusy = false; return; }
   const button = document.getElementById('staffBalancePayBtn'); if (button) { button.disabled = true; button.textContent = '支付中…'; }
   try {
     await offlineRequest(`/staff/orders/${encodeURIComponent(orderId)}/pay-balance`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -1317,8 +1417,9 @@ async function recordOfflinePayment() {
   const amountFen = currencyFen(rawAmount);
   const note = document.getElementById('offlinePayNote').value.trim();
   if (!Number.isFinite(amount) || amount <= 0 || !/^\d+(\.\d{1,2})?$/.test(rawAmount) || amountFen !== Number(currentOrder.payableFen)) return toast('实收金额必须为正数且与应付金额一致', false);
-  if (!confirm(`确认顾客已通过「${document.getElementById('offlinePayChannel').selectedOptions[0].text}」实际支付 ¥${(amountFen / 100).toFixed(2)}？`)) return;
-  orderActionBusy = true; button.disabled = true; button.textContent = '登记中…';
+  button.disabled = true; // 对话框不阻塞 JS：弹框期间先禁用按钮，避免连点
+  if (!await jfConfirm(`确认顾客已通过「${document.getElementById('offlinePayChannel').selectedOptions[0].text}」实际支付 ¥${(amountFen / 100).toFixed(2)}？`)) { button.disabled = false; return; }
+  orderActionBusy = true; button.textContent = '登记中…';
   const orderId = currentOrder.id;
   try {
     await offlineRequest(`/staff/orders/${encodeURIComponent(orderId)}/offline-payment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel, amountFen, note }) });
@@ -1333,14 +1434,14 @@ async function refundOrder() {
   const orderId = currentOrder.id;
   const isOfflineOrder = Boolean(currentOrder.customerProfileId || currentOrder.source && currentOrder.source !== 'miniprogram');
   let body;
+  orderActionBusy = true; // 对话框不阻塞 JS：确认前先占住，避免连点弹出多个确认框；取消时释放
   if (isOfflineOrder) {
-    if (!confirm(`仅在已通过线下渠道实际完成退款后，才登记订单 ${currentOrder.orderNo} 为已退款。是否确认退款已实际完成？`)) return;
-    const reason = prompt('请输入退款原因（1–100 字）');
-    if (reason === null) return;
-    if (!reason.trim() || reason.trim().length > 100) return toast('退款原因须为 1–100 字', false);
+    if (!await jfConfirm(`仅在已通过线下渠道实际完成退款后，才登记订单 ${currentOrder.orderNo} 为已退款。是否确认退款已实际完成？`)) { orderActionBusy = false; return; }
+    const reason = await jfPrompt('请输入退款原因（1–100 字）', { placeholder: '如：顾客取消，现金已当面退还', maxLength: 100 });
+    if (reason === null) { orderActionBusy = false; return; }
+    if (!reason.trim() || reason.trim().length > 100) { orderActionBusy = false; return toast('退款原因须为 1–100 字', false); }
     body = { offlineRefundConfirmed: true, reason: reason.trim() };
-  } else if (!confirm(`确认将订单 ${currentOrder.orderNo} 标记为已退款并取消？\n微信原路退款需在支付平台另行处理。`)) return;
-  orderActionBusy = true;
+  } else if (!await jfConfirm(`确认将订单 ${currentOrder.orderNo} 标记为已退款并取消？\n微信原路退款需在支付平台另行处理。`)) { orderActionBusy = false; return; }
   try {
     const res = await fetch(`${API}/staff/orders/${encodeURIComponent(orderId)}/refund`, {
       method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' },
@@ -1563,9 +1664,9 @@ async function loadOfflineProducts() {
     setOfflineHint(e.message || '商品列表加载失败', true);
   } finally { offlineProductsLoading = false; }
 }
-function resetOfflineDraft() {
+async function resetOfflineDraft() {
   if (offlineCreating) return;
-  if (!confirm('放弃当前失败请求并生成新请求编号？如果服务端已创建成功，重建编号可能造成重复订单。')) return;
+  if (!await jfConfirm('放弃当前失败请求并生成新请求编号？如果服务端已创建成功，重建编号可能造成重复订单。')) return;
   offlineRequestKey = null; offlineRequestPayload = null; localStorage.removeItem(OFFLINE_DRAFT_KEY);
   lockOfflineDraft(false);
   publishOfflineForm({ hasKey: false });
@@ -1768,7 +1869,7 @@ async function bulkAdvanceOrders() {
   if (!target) return toast('请先选择目标状态', false);
   if (!orders.length) return toast('请先勾选订单', false);
   const targetText = ORDER_STATUS_TEXT[target] || target;
-  if (!confirm(`将逐单尝试把 ${orders.length} 笔订单推进到「${targetText}」。每单独立校验，部分失败不会回滚成功订单，继续吗？`)) return;
+  if (!await jfConfirm(`将逐单尝试把 ${orders.length} 笔订单推进到「${targetText}」。每单独立校验，部分失败不会回滚成功订单，继续吗？`)) return;
   publishOrderBulk({ busy: true });
   const results = await Promise.all(orders.map(async o => {
     if (!(o.nextStatuses || []).some(s => s.status === target)) return { orderNo: o.orderNo, ok: false, reason: '当前状态不支持该流转' };
@@ -2093,7 +2194,7 @@ async function setGroupStatus(id, status) {
 
 async function deleteProduct(id) {
   const p = catalogProducts.find(x => x.id === id);
-  if (!p || !confirm(`确认删除洗衣项目「${p.name}」？删除后小程序立即不可见。`)) return;
+  if (!p || !await jfConfirm(`确认删除洗衣项目「${p.name}」？删除后小程序立即不可见。`)) return;
   try {
     const res = await fetch(`${API}/staff/catalog/products/${encodeURIComponent(id)}`, { method: 'DELETE', headers: headers() });
     const data = await res.json();
@@ -2105,7 +2206,7 @@ async function deleteProduct(id) {
 
 async function deleteGroup(id) {
   const g = catalogGroups.find(x => x.id === id);
-  if (!g || !confirm(`确认删除团购 / 套餐「${g.name}」？已有购买记录的套餐应下架而不是删除。`)) return;
+  if (!g || !await jfConfirm(`确认删除团购 / 套餐「${g.name}」？已有购买记录的套餐应下架而不是删除。`)) return;
   try {
     const res = await fetch(`${API}/staff/catalog/groups/${encodeURIComponent(id)}`, { method: 'DELETE', headers: headers() });
     const data = await res.json();
@@ -2255,7 +2356,7 @@ async function submitCustomerProfileAddress(profileId, addressId) {
   finally { publishProfileDetail({ addressSaving: false }); }
 }
 async function setCustomerProfileDefault(profileId, addressId) { try { const res = await fetch(`${API}/staff/customers/${encodeURIComponent(profileId)}/addresses/${encodeURIComponent(addressId)}/default`, { method: 'POST', headers: headers() }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '设置失败'); await loadCustomerProfileAddresses(profileId); toast('默认地址已更新', true); } catch (e) { toast(e.message || '设置失败', false); } }
-async function deleteCustomerProfileAddress(profileId, addressId) { if (!confirm('确定删除此常用地址？历史订单中的地址快照不会改变。')) return; try { const res = await fetch(`${API}/staff/customers/${encodeURIComponent(profileId)}/addresses/${encodeURIComponent(addressId)}`, { method: 'DELETE', headers: headers() }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '删除失败'); await loadCustomerProfileAddresses(profileId); toast('地址已删除', true); } catch (e) { toast(e.message || '删除失败', false); } }
+async function deleteCustomerProfileAddress(profileId, addressId) { if (!await jfConfirm('确定删除此常用地址？历史订单中的地址快照不会改变。')) return; try { const res = await fetch(`${API}/staff/customers/${encodeURIComponent(profileId)}/addresses/${encodeURIComponent(addressId)}`, { method: 'DELETE', headers: headers() }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '删除失败'); await loadCustomerProfileAddresses(profileId); toast('地址已删除', true); } catch (e) { toast(e.message || '删除失败', false); } }
 let profileBalanceRequestSeq = 0;
 let offlineLedgerRequestSeq = 0;
 function balanceMoney(fenValue) { return '¥' + (Number(fenValue || 0) / 100).toFixed(2); }
@@ -2367,22 +2468,22 @@ async function createCustomerTagGroup() {
   catch (e) { toast(e.message || '新增失败', false); }
 }
 async function addCustomerTag(groupId) {
-  const name = prompt('请输入客群标签名称'); if (!name || !name.trim()) return;
-  const color = prompt('标签颜色（#RRGGBB）', '#537A68') || '#537A68';
+  const name = await jfPrompt('请输入客群标签名称', { placeholder: '如：VIP、企业客户', maxLength: 20 }); if (!name || !name.trim()) return;
+  const color = (await jfPrompt('标签颜色（#RRGGBB）', { value: '#537A68', placeholder: '#537A68' })) || '#537A68';
   try { const res = await fetch(`${API}/staff/customer-tags/groups/${encodeURIComponent(groupId)}/tags`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim(), color }) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '新增失败'); await loadCustomerTags(); toast('标签已创建', true); }
   catch (e) { toast(e.message || '新增失败', false); }
 }
 async function editCustomerTag(id, oldName, oldColor, status) {
-  const name = prompt('修改标签名称；留空不修改', oldName); if (name === null) return;
-  const color = prompt('修改颜色（#RRGGBB）；留空不修改', oldColor); if (color === null) return;
-  const nextStatus = confirm(status === 'active' ? '确定停用此标签？已有标记将保留，可重新启用。' : '确定重新启用此标签？') ? (status === 'active' ? 'disabled' : 'active') : status;
+  const name = await jfPrompt('修改标签名称；留空不修改', { value: oldName, maxLength: 20 }); if (name === null) return;
+  const color = await jfPrompt('修改颜色（#RRGGBB）；留空不修改', { value: oldColor, placeholder: oldColor }); if (color === null) return;
+  const nextStatus = await jfConfirm(status === 'active' ? '确定停用此标签？已有标记将保留，可重新启用。' : '确定重新启用此标签？') ? (status === 'active' ? 'disabled' : 'active') : status;
   const body = {}; if (name.trim()) body.name = name.trim(); if (color.trim()) body.color = color.trim(); if (nextStatus !== status) body.status = nextStatus;
   if (!Object.keys(body).length) return;
   try { const res = await fetch(`${API}/staff/customer-tags/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '保存失败'); await loadCustomerTags(); toast('标签已更新', true); }
   catch (e) { toast(e.message || '保存失败', false); }
 }
 async function toggleCustomerTagGroup(id, status) {
-  const next = status === 'active' ? 'disabled' : 'active'; if (!confirm(status === 'active' ? '停用分组后，该组标签将不用于筛选和新增标记。已有标记保留。继续？' : '重新启用该分组？')) return;
+  const next = status === 'active' ? 'disabled' : 'active'; if (!await jfConfirm(status === 'active' ? '停用分组后，该组标签将不用于筛选和新增标记。已有标记保留。继续？' : '重新启用该分组？')) return;
   try { const res = await fetch(`${API}/staff/customer-tags/groups/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ status: next }) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '更新失败'); await loadCustomerTags(); toast('分组状态已更新', true); }
   catch (e) { toast(e.message || '更新失败', false); }
 }
@@ -2395,7 +2496,7 @@ async function editProfileTags(profileId, profileName) {
   try { current = JSON.parse(row?.dataset.tagIds || '[]'); }
   catch (e) { return toast('读取现有标签失败，请重新查询档案', false); }
   const lines = all.map((t, i) => `${i + 1}. [${current.includes(t.id) ? 'x' : ' '}] ${t.groupName} · ${t.name}`).join('\\n');
-  const answer = prompt(`给${profileName}设置标签：输入要保留的序号，逗号分隔；清空表示移除全部。\\n${lines}`, all.map((t, i) => current.includes(t.id) ? String(i + 1) : '').filter(Boolean).join(','));
+  const answer = await jfPrompt(`给${profileName}设置标签：输入要保留的序号，逗号分隔；清空表示移除全部。\n${lines}`, { value: all.map((t, i) => current.includes(t.id) ? String(i + 1) : '').filter(Boolean).join(','), placeholder: '如：1,3', inputMode: 'numeric' });
   if (answer === null) return;
   const ids = answer.trim() ? answer.split(/[,，\s]+/).map(x => Number(x) - 1).filter(i => Number.isInteger(i) && i >= 0 && i < all.length).map(i => all[i].id) : [];
   if (new Set(ids).size !== ids.length) return toast('请勿重复选择同一标签', false);
@@ -2455,7 +2556,7 @@ async function saveCustomerProfile(id) {
   const body = { name: value('name'), phone: value('phone').replace(/[\s-]/g, ''), address: value('address'), note: value('note'), status: value('status') };
   if (!body.name || !/^1\d{10}$/.test(body.phone)) return toast('请检查顾客称呼和手机号格式', false);
   const previous = customerProfilesCache.get(id);
-  if (previous?.status === 'active' && body.status === 'disabled' && !confirm('停用后该档案不再用于新的线下业务。历史档案、余额与订单保留，确定停用？')) return;
+  if (previous?.status === 'active' && body.status === 'disabled' && !await jfConfirm('停用后该档案不再用于新的线下业务。历史档案、余额与订单保留，确定停用？')) return;
   publishProfileDetail({ editSaving: true });
   try {
     const res = await fetch(`${API}/staff/customers/${encodeURIComponent(id)}`, { method: 'PUT', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -2548,7 +2649,7 @@ async function savePointsRule() {
   const points = Number(rulesView.prPoints);
   if (!Number.isInteger(yuan) || yuan <= 0) return toast('消费金额需为正整数（元）', false);
   if (!Number.isInteger(points) || points <= 0) return toast('积分需为正整数', false);
-  if (!confirm(`确认将积分规则调整为：每消费 ${yuan} 元 = ${points} 积分？仅影响之后支付的订单。`)) return;
+  if (!await jfConfirm(`确认将积分规则调整为：每消费 ${yuan} 元 = ${points} 积分？仅影响之后支付的订单。`)) return;
   try {
     const res = await fetch(`${API}/staff/marketing/points-rule`, {
       method: 'POST',
@@ -2613,7 +2714,7 @@ async function issueStored() {
   const amountFen = Math.round(yuan * 100);
   if (amountFen <= 0) return toast('储值金额必须大于 0', false);
   const note = memberQueryView.storedNote.trim();
-  if (!confirm(`确认为该会员发放 ¥${(amountFen / 100).toFixed(2)} 储值卡？`)) return;
+  if (!await jfConfirm(`确认为该会员发放 ¥${(amountFen / 100).toFixed(2)} 储值卡？`)) return;
   try {
     const uid = await resolveUserId(key);
     const res = await fetch(`${API}/staff/marketing/stored-cards`, {
@@ -2944,7 +3045,7 @@ async function publishNotices() {
   if (!privacyPolicy) return;
   const about = readPage('pgAbTitle', 'pgAbContent', '关于我们');
   if (!about) return;
-  if (!confirm(`确认发布装修配置？包含：门店信息、店铺信息、${ctBanners.length} 条 Banner、${ctNotices.length} 条公告、3 个页面内容。发布后小程序立即生效。`)) return;
+  if (!await jfConfirm(`确认发布装修配置？包含：门店信息、店铺信息、${ctBanners.length} 条 Banner、${ctNotices.length} 条公告、3 个页面内容。发布后小程序立即生效。`)) return;
   try {
     const res = await fetch(`${API}/staff/content/publish`, {
       method: 'POST',
@@ -3027,10 +3128,10 @@ async function loadExtList() {
 async function verifyExt(id, result) {
   let orderId;
   if (result === 'verified') {
-    if (!confirm('请确认已在美团/抖音商户端完成核销。是否关联洗护订单？')) return;
-    orderId = prompt('关联的洗护订单 ID（可留空）') || undefined;
+    if (!await jfConfirm('请确认已在美团/抖音商户端完成核销。是否关联洗护订单？')) return;
+    orderId = (await jfPrompt('关联的洗护订单 ID（可留空）', { placeholder: '订单 ID，可留空' })) || undefined;
     if (orderId) orderId = orderId.trim() || undefined;
-  } else if (!confirm('确认拒绝该券？（如平台验券失败/券已使用）')) {
+  } else if (!await jfConfirm('确认拒绝该券？（如平台验券失败/券已使用）')) {
     return;
   }
   try {
@@ -3049,7 +3150,7 @@ async function verifyExt(id, result) {
 }
 
 async function exceptionExt(id) {
-  const reason = prompt('异常原因（如：平台券码无法识别）');
+  const reason = await jfPrompt('异常原因（如：平台券码无法识别）', { placeholder: '必填', maxLength: 100 });
   if (!reason || !reason.trim()) return;
   try {
     const res = await fetch(`${API}/staff/external-coupons/${id}/exception`, {
@@ -3205,7 +3306,7 @@ async function grantStaff() {
 
 async function toggleStaff(id, status, name) {
   const action = status === 'disabled' ? '停用' : '恢复';
-  if (!confirm(`确认${action}店员「${name}」？${status === 'disabled' ? '停用后其立即无法使用店员工作台。' : ''}`)) return;
+  if (!await jfConfirm(`确认${action}店员「${name}」？${status === 'disabled' ? '停用后其立即无法使用店员工作台。' : ''}`)) return;
   try {
     const res = await fetch(`${API}/staff/team/${id}/status`, {
       method: 'POST',
