@@ -70,6 +70,12 @@ const advanceLabel = (order, next) => order.status === 'exception' && next.statu
 /** 状态推进与资金操作：只渲染服务端给出的可选项，非法流转仍由服务端兜底。 */
 function OrderActions({ order, isGroupOrder, offline }) {
   const terminal = TERMINAL.has(order.status)
+  // 余额摘要由经典脚本查询后直接写入 #staffBalanceSummary / #staffBalancePayBtn。
+  // 必须等这两个节点挂载后再查：经典 loadOrder 派发事件时 React 尚未提交 DOM，在那里调用会因节点不存在而静默跳过，页面永远停在“正在查询”。
+  const balanceBox = offline && order.payStatus === 'unpaid' && order.status === 'pending_pay' && Boolean(order.customerProfileId)
+  React.useEffect(() => {
+    if (balanceBox && document.getElementById('staffBalanceSummary')) callLegacy('loadStaffOrderBalance', null, order.id)
+  }, [balanceBox, order.id])
   return <>
     {(order.nextStatuses || []).map(next => <button key={next.status} type="button" className={next.status === 'exception' || next.status === 'cancelled' ? 'btn-line' : 'btn-gold'} onClick={() => callLegacy('advanceOrder', null, next.status, next.statusText)}>{advanceLabel(order, next)}</button>)}
     {offline && order.payStatus === 'unpaid' && order.status === 'pending_pay' ? <>

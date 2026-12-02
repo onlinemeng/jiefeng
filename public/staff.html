@@ -913,13 +913,11 @@ async function loadOrder(noOrId) {
     document.getElementById('washOrderActionsGrid').classList.toggle('hidden', isGroupOrder);
     document.getElementById('orderGarmentSection').classList.toggle('hidden', isGroupOrder);
     document.getElementById('oTimeline').classList.remove('hidden');
-    const isOfflineOrder = Boolean(data.customerProfileId || data.source && data.source !== 'miniprogram');
     // 标题/元信息/状态/时间轴/操作区由 React（staff-ui/order-detail.jsx）渲染；这里只回填备注、控制显隐并下发数据。
     document.getElementById('oStaffNote').value = data.staffNote || '';
     document.querySelector('#orderInfoCard .order-note-box').classList.toggle('hidden', isGroupOrder);
     publishOrderDetail({ seq: ++orderDetailSeq, order: data });
-    // 余额支付摘要仍由经典脚本查询并直接写入操作区节点（与原实现一致）。
-    if (isOfflineOrder && data.payStatus === 'unpaid' && data.status === 'pending_pay' && data.customerProfileId) loadStaffOrderBalance(data.id);
+    // 余额支付摘要：React（order-detail.jsx）在余额支付框挂载后调用 loadStaffOrderBalance；此处不能再抢先调用——React 尚未提交 DOM，会静默跳过。
     if (requestId !== orderDetailRequestId) return;
     showOrderDetail();
     clearGarmentForm(data.id);

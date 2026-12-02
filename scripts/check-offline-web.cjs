@@ -123,6 +123,10 @@ async function main() {
     // React 订单详情：待支付时渲染取消按钮与线下收款框；按钮文字为动作名（不再是“转为：xx”）；收款框金额默认等于应付金额，按钮真实调用经典脚本（金额不符只在前端拦截）。
     assert.deepEqual(await page.$$eval('#oActions > button', buttons => buttons.map(button => [button.className, button.textContent])), [['btn-line', '取消订单']]);
     assert.equal(await page.$eval('#offlinePayAmount', el => el.value), (order.payableFen / 100).toFixed(2));
+    // 会员余额摘要：React 余额框挂载后才触发经典查询；曾在经典 loadOrder 里抢跑、因节点尚未渲染而静默跳过，页面永远停在“正在查询档案余额…”。
+    await page.waitForFunction(() => !document.getElementById('staffBalanceSummary').textContent.includes('正在查询'));
+    assert.equal(await page.$eval('#staffBalanceSummary', el => el.textContent), '档案余额账户不可用'); // 内存后端无余额账户
+    assert.equal(await page.$eval('#staffBalancePayBtn', el => el.disabled), true);
     await page.evaluate(() => { document.getElementById('offlinePayAmount').value = '1.00'; });
     await page.click('#offlinePaySubmit');
     await new Promise(resolve => setTimeout(resolve, 300));
