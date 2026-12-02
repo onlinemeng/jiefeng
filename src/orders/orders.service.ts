@@ -10,6 +10,7 @@ import { MarketingService } from '../marketing/marketing.service';
 import { MemberAccountService } from '../marketing/member-account.service';
 import { AuthService } from '../auth/auth.service';
 import { CreateOrderDto } from './create-order.dto';
+import { ORDER_STATUS_TEXT as STATUS_TEXT } from './order-meta';
 import { CreateStaffOrderDto, RecordStaffPaymentDto, StaffRefundDto } from './create-staff-order.dto';
 
 /**
@@ -921,16 +922,3 @@ export class OrdersService {
     };
   }
 }
-
-const STATUS_TEXT: Record<string, string> = {
-  pending_pay: '待支付',
-  pending_pickup: '待取衣',
-  received: '已收衣',
-  washing: '洗护中',
-  qc: '质检中',
-  pending_delivery: '待送回',
-  delivering: '送回中',
-  completed: '已完成',
-  cancelled: '已取消',
-  exception: '异常',
-};

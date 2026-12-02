@@ -5,22 +5,8 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { clsx } from 'clsx'
 import { callLegacy } from './kit.jsx'
+import { ORDER_STATUS_TABS as STATUS_TABS } from '@/src/orders/order-meta'
 import './styles.css'
-
-// 与经典脚本的 11 个状态页签一致；closed 页签不在 nextStatuses 语义内，仅表示 includeClosed。
-const STATUS_TABS = [
-  { status: '', label: '进行中' },
-  { status: 'exception', label: '异常优先' },
-  { status: 'group_active', label: '团购待使用' },
-  { status: 'pending_pay', label: '待支付' },
-  { status: 'pending_pickup', label: '待取衣' },
-  { status: 'received', label: '已收衣' },
-  { status: 'washing', label: '洗护中' },
-  { status: 'qc', label: '质检中' },
-  { status: 'pending_delivery', label: '待送回' },
-  { status: 'group_closed', label: '团购已使用/结束' },
-  { status: '', label: '已完成/取消', closed: true },
-]
 
 /** 模块脚本晚于经典脚本执行，挂载后让经典脚本重发当前筛选状态。 */
 function useOrderStatus() {

@@ -1,5 +1,6 @@
 // 本地隔离验证：强制内存后端，仅监听随机回环端口；不连接数据库或支付平台。
 const path = require('node:path');
+const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
 Object.assign(process.env, { DATABASE_URL: '', WECHAT_APPSECRET: '', NODE_ENV: 'test', STAFF_KEY: 'offline-verification-only' });
@@ -186,6 +187,24 @@ async function main() {
     assert.equal((await request(`/staff/orders/${created.id}/garments`))[0].internalNote, null);
     checks++;
     console.log('PASS: garment internal note is staff-only, trimmed, capped, does not bump version/revision, empty clears.');
+    // 门店字典：小程序店员端运行时拉取；Web React 组件构建时 import 同一常量 → 产物里的页签必须与接口一致。
+    await request('/staff/meta', 'GET', undefined, {}, 403);
+    const meta = await request('/staff/meta');
+    assert.deepEqual(meta.orderStatusTabs.map(t => t.label), ['进行中', '异常优先', '团购待使用', '待支付', '待取衣', '已收衣', '洗护中', '质检中', '待送回', '团购已使用/结束', '已完成/取消']);
+    assert.equal(meta.orderStatusTabs[10].closed, true);
+    assert.deepEqual(meta.orderTypes.map(t => t.value), ['', 'wash', 'offline', 'miniprogram', 'group']);
+    for (const status of ['pending_pay', 'pending_pickup', 'received', 'washing', 'qc', 'pending_delivery', 'delivering', 'completed', 'cancelled', 'exception', 'active', 'locked', 'used', 'refunding', 'refunded', 'expired']) assert.ok(meta.statusText[status], `statusText missing ${status}`);
+    assert.equal(meta.garmentFlow, false, 'garment flow is retired on web; miniapp must hide it');
+    assert.equal(meta.garmentCategories[0], '外套');
+    assert.match(meta.version, /^[0-9a-f]{12}$/);
+    assert.equal((await request('/staff/meta')).version, meta.version, 'version is stable for identical content');
+    const componentsDir = path.join(root, 'public/staff-components');
+    const toolbarBuild = fs.readdirSync(componentsDir).filter(f => /^(order-toolbar|order-meta).*\.(js|mjs)$/.test(f)).map(f => fs.readFileSync(path.join(componentsDir, f), 'utf8')).join('\n');
+    for (const tab of meta.orderStatusTabs) assert.ok(toolbarBuild.includes(tab.label), `order-toolbar.js build lacks tab "${tab.label}" — run npm run build:staff-ui`);
+    const createdDto = await request(`/staff/orders/${created.id}`);
+    assert.equal(createdDto.statusText, meta.statusText[createdDto.status], 'order rows use the shared status dictionary');
+    checks++;
+    console.log('PASS: staff meta is guarded, matches the 11 web tabs / 5 order types / status text, stable version, and the built toolbar contains every tab.');
     await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'washing' });
     for (const status of ['qc', 'pending_delivery', 'delivering']) await request(`/staff/orders/${created.id}/status`, 'POST', { status });
     // 2026-12-02：衣物不再单独流转状态，"所有衣物 done"不再是完成整单的门禁。单独建一单验证：建档后衣物仍为 received 即可一路到已完成。

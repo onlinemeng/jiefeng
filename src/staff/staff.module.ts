@@ -5,6 +5,7 @@ import { StaffService } from './staff.service';
 import { StaffGuard } from './staff.guard';
 import { StaffMeController } from './staff-me.controller';
 import { StaffTeamController } from './staff-team.controller';
+import { StaffMetaController } from './staff-meta.controller';
 
 /**
  * 店员体系：白名单授权 + /api/staff/* 统一鉴权（双身份：门店密钥 / 店员登录态）。
@@ -12,7 +13,7 @@ import { StaffTeamController } from './staff-team.controller';
  */
 @Module({
   imports: [AuthModule],
-  controllers: [StaffMeController, StaffTeamController],
+  controllers: [StaffMeController, StaffTeamController, StaffMetaController],
   providers: [StaffService, { provide: APP_GUARD, useClass: StaffGuard }],
   exports: [StaffService],
 })

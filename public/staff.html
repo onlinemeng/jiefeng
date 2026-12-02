@@ -721,10 +721,33 @@ function showWork() {
   document.getElementById('keyCard').classList.add('hidden');
   document.getElementById('tabBar').classList.remove('hidden');
   document.getElementById('keyOps').classList.remove('hidden');
+  applyStaffMeta();
   switchTab(hasOfflineDraft() ? 'order' : 'redeem');
   // #code 由 React 渲染；init 在模块脚本挂载前执行时节点还不存在，此时由 redeem.jsx 挂载后补聚焦。
   const codeInput = document.getElementById('code');
   if (codeInput) codeInput.focus();
+}
+
+/** 门店字典（订单类型 / 衣物品类）以服务端 src/orders/order-meta.ts 为唯一真源；页面里的静态 option 只是首屏兜底，解锁后按接口对齐。失败则保留静态值。 */
+async function applyStaffMeta() {
+  try {
+    const response = await fetch(`${API}/staff/meta`, { headers: headers() });
+    if (!response.ok) return;
+    const meta = await response.json();
+    const types = Array.isArray(meta.orderTypes) ? meta.orderTypes : [];
+    const categories = Array.isArray(meta.garmentCategories) ? meta.garmentCategories : [];
+    if (types.length && types.every(t => t && typeof t.value === 'string' && typeof t.label === 'string')) {
+      const select = document.getElementById('orderTypeFilter');
+      const signature = types.map(t => `${t.value}=${t.label}`).join('|');
+      if (select && select.dataset.meta !== signature) {
+        const current = select.value;
+        select.replaceChildren(...types.map(t => { const option = document.createElement('option'); option.value = t.value; option.textContent = t.label; return option; }));
+        select.dataset.meta = signature;
+        if (types.some(t => t.value === current)) select.value = current; else setOrderTypeFilter('');
+      }
+    }
+    if (categories.length && categories.every(c => typeof c === 'string')) G_CATEGORIES = categories;
+  } catch (error) { /* 字典对齐失败不影响工作台使用 */ }
 }
 
 /** 页签切换；切到装修页时拉取当前已发布内容 */
@@ -1028,7 +1051,7 @@ async function loadOrder(noOrId) {
 }
 
 /* ---------- 衣物追踪（逐件建档/扫码流转） ---------- */
-const G_CATEGORIES = ['外套', '上衣', '裤装', '裙服', '家纺', '鞋包', '配饰', '其他'];
+let G_CATEGORIES = ['外套', '上衣', '裤装', '裙服', '家纺', '鞋包', '配饰', '其他']; // 解锁后由 applyStaffMeta 按服务端字典覆盖
 let currentOrderGarments = [];
 let currentGarmentRevision = 0;
 let garmentListRequestId = 0;

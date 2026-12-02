@@ -5,10 +5,8 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { clsx } from 'clsx'
 import { callLegacy } from './kit.jsx'
+import { GARMENT_CATEGORIES as CATEGORIES } from '@/src/orders/order-meta'
 import './styles.css'
-
-// 与经典脚本 G_CATEGORIES 保持一致；品类合法性由经典脚本兜底（不在列表内的草稿回落到首项）。
-const CATEGORIES = ['外套', '上衣', '裤装', '裙服', '家纺', '鞋包', '配饰', '其他']
 
 function GarmentRow({ row, index, saving }) {
   const update = patch => callLegacy('updateGarmentRow', null, row.requestKey, patch)

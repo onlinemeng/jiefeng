@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { MarketingService } from '../marketing/marketing.service';
 import { AuthService } from '../auth/auth.service';
+import { ORDER_STATUS_TEXT } from '../orders/order-meta';
 
 /**
  * 团购券资产（独立核销模型，参考美团团购券）
@@ -281,9 +282,7 @@ export class CouponsService {
   private async toStaffDto(row: any) {
     const snap = (this.prisma.enabled ? row.snapshotJson : row.snapshot) || {};
     const group = row.groupProduct || {};
-    const statusText: Record<string, string> = {
-      active: '待使用', locked: '已锁定', used: '已使用', refunding: '退款处理中', refunded: '已退款', expired: '已过期',
-    };
+    const statusText: Record<string, string> = ORDER_STATUS_TEXT;
     const purchasedAt = row.purchasedAt instanceof Date ? row.purchasedAt.toISOString() : row.purchasedAt;
     const usedAt = row.usedAt instanceof Date ? row.usedAt.toISOString() : row.usedAt ?? null;
     const customer = row.user
