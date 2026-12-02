@@ -4,6 +4,8 @@ module.exports = {
     {
       name: 'jiefeng-server',
       script: 'dist/main.js',
+      // 单实例 fork：配置文件里只要写了 instances，PM2 不写 exec_mode 就默认 cluster；本服务不需要多进程负载均衡。
+      exec_mode: 'fork',
       instances: 1,
       autorestart: true,
       max_memory_restart: '512M',
