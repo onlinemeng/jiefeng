@@ -1312,8 +1312,10 @@ async function loadGarmentByNo(no) {
     if (!res.ok) return toast(g.message || '衣物不存在', false);
     document.getElementById('gmTitle').textContent = `${g.garmentNo} · ${g.category}`;
     document.getElementById('gmMeta').textContent = g.desc ? `备注：${g.desc}` : '';
-    document.getElementById('gmStatus').innerHTML =
-      `<span class="status ${g.status === 'done' ? 'status-used' : 'status-active'}">${g.statusText}</span>`;
+    const gmStatus = document.getElementById('gmStatus');
+    gmStatus.replaceChildren(Object.assign(document.createElement('span'), {
+      className: 'status ' + (g.status === 'done' ? 'status-used' : 'status-active'), textContent: g.statusText || ''
+    }));
     const box = document.getElementById('gmActions');
     box.innerHTML = '';
     (g.nextStatuses || []).forEach(ns => {

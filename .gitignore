@@ -7,3 +7,5 @@ uploads/
 # 本地产物：验收截图、构建校验输出、临时目录
 artifacts/
 .tmp/
+# 对话工具在 public/ 下生成的预览缓存，不属于项目
+public/.workbuddy/
