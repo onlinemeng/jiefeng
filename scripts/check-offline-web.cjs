@@ -120,8 +120,8 @@ async function main() {
     // 重试返回同一订单：相同请求编号再次请求必须仍为当前订单。
     const repeated = await page.evaluate(async pending => offlineRequest('/staff/orders/offline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...pending.payload, clientRequestId: pending.key }) }), pending);
     assert.equal(repeated.id, order.id);
-    // React 订单详情：待支付时渲染取消按钮与线下收款框；收款框金额默认等于应付金额，按钮真实调用经典脚本（金额不符只在前端拦截）。
-    assert.deepEqual(await page.$$eval('#oActions > button', buttons => buttons.map(button => [button.className, button.textContent])), [['btn-line', '转为：已取消']]);
+    // React 订单详情：待支付时渲染取消按钮与线下收款框；按钮文字为动作名（不再是“转为：xx”）；收款框金额默认等于应付金额，按钮真实调用经典脚本（金额不符只在前端拦截）。
+    assert.deepEqual(await page.$$eval('#oActions > button', buttons => buttons.map(button => [button.className, button.textContent])), [['btn-line', '取消订单']]);
     assert.equal(await page.$eval('#offlinePayAmount', el => el.value), (order.payableFen / 100).toFixed(2));
     await page.evaluate(() => { document.getElementById('offlinePayAmount').value = '1.00'; });
     await page.click('#offlinePaySubmit');
@@ -134,9 +134,9 @@ async function main() {
     assert.equal(await page.evaluate(() => currentOrder.payStatus), 'paid');
     assert.equal(await page.$eval('#orderInfoCard', el => el.classList.contains('hidden')), false);
     assert.ok((await page.$eval('#oMeta', el => el.textContent)).includes('浏览器现金收款'));
-    // 收款后订单重新发布（seq 递增整体重挂载）：收款框消失，出现“转为：已收衣”与线下退款入口。
+    // 收款后订单重新发布（seq 递增整体重挂载）：收款框消失，出现“确认收衣”与线下退款入口。
     assert.equal(await page.$('#offlinePaySubmit'), null);
-    assert.deepEqual(await page.$$eval('#oActions > button', buttons => buttons.map(button => [button.className, button.textContent])), [['btn-gold', '转为：已收衣'], ['btn-line', '转为：异常'], ['btn-line', '登记已线下退款']]);
+    assert.deepEqual(await page.$$eval('#oActions > button', buttons => buttons.map(button => [button.className, button.textContent])), [['btn-gold', '确认收衣'], ['btn-line', '标记异常'], ['btn-line', '登记已线下退款']]);
     assert.ok((await page.$eval('#oActions', el => el.textContent)).includes('此操作只记录退款，不发起资金退还'));
     // 点击 React 渲染的推进按钮：桥接必须把 status/statusText 原样传给经典脚本 advanceOrder。
     await page.click('#oActions button.btn-gold');
@@ -238,11 +238,11 @@ async function main() {
     assert.equal(await page.evaluate(() => garmentFormView.rows.length), 0);
     assert.equal(await page.$eval('#gPrintAllBtn', el => el.disabled), false);
     assert.equal(await page.$$eval('#gList .g-item-actions button', buttons => buttons.filter(button => button.textContent === '打印水洗唛').length), 1);
-    // React 衣物列表：汇总、流程步骤、复核状态与档案行来自同一视图状态；补拍 input 由 React 渲染并交给经典脚本处理上传。
+    // React 衣物列表：进度以订单状态为准——不再渲染流程步骤/复核/状态流转按钮；档案行只保留打印、补拍与内部备注。
     assert.ok((await page.$eval('#gSummary', el => el.textContent)).includes('1 / 1 件已建档'));
-    assert.deepEqual(await page.$$eval('#gFlow [data-step]', steps => steps.map(step => [step.dataset.step, step.className])), [['intake', 'done'], ['entry', 'done'], ['review', 'active']]);
-    assert.equal(await page.$eval('#gReviewState', el => el.textContent), '建档复核：待复核');
+    assert.equal(await page.$('#gFlow'), null); assert.equal(await page.$('#gReviewState'), null); assert.equal(await page.$('#garmentOpsCard'), null);
     assert.deepEqual(await page.$$eval('#gList .g-item[data-garment-id]', rows => rows.map(row => row.dataset.garmentId)), await page.evaluate(() => currentOrderGarments.map(garment => garment.id)));
+    assert.deepEqual(await page.$$eval('#gList .g-item .g-item-actions > *', els => els.map(el => el.textContent)), ['打印水洗唛', '补拍 / 更新资料']);
     assert.equal(await page.$$eval('#gList .g-item .jf-photo-btn input[type="file"]', inputs => inputs.length), 1);
     await page.evaluate(() => {
       window.originalOpen = window.open;
@@ -284,147 +284,36 @@ async function main() {
     });
     assert.equal(await page.evaluate(() => currentOrderGarments.length), 1);
     assert.notEqual(await page.evaluate(() => currentGarmentRevision), 999);
-    await page.evaluate(() => reviewGarments());
-    await page.waitForFunction(() => document.getElementById('gReviewState').textContent.includes('已复核'));
-    assert.deepEqual(await page.$$eval('#gFlow [data-step]', steps => steps.map(step => [step.dataset.step, step.className])), [['intake', 'done'], ['entry', 'done'], ['review', 'done']]);
-    // 点击档案行里 React 渲染的“→洗护中”：桥接必须把 garment/status/statusText 原样传给经典脚本 advanceGarment。
-    const garmentButtons = '#gList .g-item .g-item-actions button';
-    const washingIndex = await page.evaluate(selector => [...document.querySelectorAll(selector)].findIndex(button => button.textContent === '→洗护中'), garmentButtons);
-    assert.ok(washingIndex >= 0, 'garment row exposes the washing transition');
-    await (await page.$$(garmentButtons))[washingIndex].click();
-    await page.waitForFunction(() => currentOrderGarments[0]?.status === 'washing');
-    assert.equal(await page.evaluate(() => currentOrderGarments[0].version), 2);
-    assert.equal(await page.evaluate(() => currentOrderGarments[0].statusLogs.length), 1);
-    // 异常工作台真实隔离接口：保存阶段、历史与解决记录，不隐式推进衣物状态。
-    await page.evaluate(() => advanceGarment(currentOrderGarments[0], 'exception', '异常'));
-    await page.waitForFunction(() => currentOrderGarments[0]?.status === 'exception');
-    await page.evaluate(async () => { document.getElementById('garmentQueueType').value = 'exception'; document.getElementById('garmentExceptionStage').value = ''; await loadGarmentQueue(1); const task = garmentQueueTasks.find(item => item.garment?.id === currentOrderGarments[0].id); await showGarmentException(task.garment); });
-    await page.type('#exceptionOwner', '浏览器责任店员');
-    await page.select('#exceptionStage', 'awaiting_customer'); await page.type('#exceptionResult', '已复检，等待顾客确认');
-    await page.click('#exceptionResolutionForm button[type="submit"]');
-    await page.waitForFunction(() => document.querySelector('#exceptionHistory')?.textContent.includes('等待顾客确认'));
-    assert.ok((await page.$eval('#exceptionHistory', el => el.textContent)).includes('key'));
-    await page.select('#exceptionStage', 'resolved'); await page.$eval('#exceptionResult', el => el.value = '顾客已确认处理结果');
-    await page.click('#exceptionResolutionForm button[type="submit"]');
-    await page.waitForFunction(() => document.querySelector('#exceptionHistory')?.textContent.includes('顾客已确认处理结果'));
-    assert.ok((await page.$eval('#exceptionHistory', el => el.textContent)).includes('已复检'));
-    // React 异常处理面板：保存成功后以服务端返回重新打开（seq 递增整体重挂载），非受控表单回到服务端最新值。
-    await page.waitForFunction(() => document.getElementById('exceptionStage')?.value === 'resolved' && document.getElementById('exceptionResult')?.value === '顾客已确认处理结果');
-    assert.equal(await page.$eval('#exceptionOwner', el => el.value), '浏览器责任店员');
-    assert.equal(await page.$eval('#exceptionResolutionForm button[type="submit"]', el => el.disabled), false);
-    assert.equal(await page.$$eval('#exceptionHistory .ops-task', rows => rows.length), 2);
-    // 只读态 / 加载中 / 历史失败 / 保存错误提示由视图状态驱动；关闭后 DOM 清空、面板隐藏。label 同时作为 seq（重挂载键）与衣物号（等待条件）。
-    const fixtureGarmentId = await page.evaluate(() => currentOrderGarments[0].id);
-    const panelFixture = (label, patch) => page.evaluate(view => publishExceptionPanel(view), { phase: 'open', seq: label, garment: { id: fixtureGarmentId, garmentNo: label, version: 3, statusText: '洗护中' }, writable: true, history: { phase: 'ready', rows: [] }, saving: false, saveError: '', ...patch });
-    const panelReady = label => page.waitForFunction(text => document.querySelector('#garmentExceptionPanel h3')?.textContent.includes(text), {}, label);
-    await panelFixture('只读样例', { writable: false });
-    await panelReady('只读样例');
-    assert.equal(await page.$eval('#exceptionResolutionForm button[type="submit"]', el => el.disabled), true);
-    assert.ok((await page.$eval('#garmentExceptionPanel .member-field-note', el => el.textContent)).includes('当前仅可查看历史。'));
-    assert.equal(await page.$eval('#exceptionHistory', el => el.textContent), '暂无跟进记录。');
-    await panelFixture('加载样例', { history: { phase: 'loading', message: '正在读取处理历史…' }, saving: true });
-    await panelReady('加载样例');
-    assert.equal(await page.$eval('#exceptionHistory', el => el.textContent), '正在读取处理历史…');
-    assert.equal(await page.$eval('#exceptionResolutionForm button[type="submit"]', el => el.disabled), true);
-    await panelFixture('失败样例', { history: { phase: 'error', message: '历史接口 503' }, saveError: '保存失败，请重试' });
-    await panelReady('失败样例');
-    assert.equal(await page.$eval('#exceptionHistory', el => el.textContent), '历史接口 503');
-    assert.equal(await page.$eval('#exceptionSaveError', el => el.textContent), '保存失败，请重试');
-    await page.click('#garmentExceptionPanel .member-close-button');
-    assert.equal(await page.$eval('#garmentExceptionPanel', panel => panel.classList.contains('hidden')), true);
-    assert.equal(await page.$eval('#garmentExceptionPanel', panel => panel.children.length), 0);
-    await page.evaluate(async () => { await loadGarments(currentOrder.id); });
-    assert.equal(await page.evaluate(() => currentOrderGarments[0].status), 'exception');
-    assert.equal(await page.evaluate(() => currentOrderGarments[0].exceptionStage), 'resolved');
-    await page.evaluate(async () => { document.getElementById('garmentExceptionStage').value = 'resolved'; await loadGarmentQueue(1); });
-    assert.ok((await page.$eval('#garmentQueueList', el => el.textContent)).includes('顾客已确认处理结果'));
-    // React 洗护待办队列：行与视图状态一致，按钮真实打开处理面板/订单，空态、503 重试、分页接线与手机布局。
-    const queueLoad = pageNumber => page.evaluate(page => loadGarmentQueue(page), pageNumber);
-    await page.evaluate(() => { document.getElementById('garmentQueueType').value = 'exception'; document.getElementById('garmentExceptionStage').value = 'resolved'; document.getElementById('garmentQueueOrderStatus').value = ''; });
-    await queueLoad(1);
-    assert.equal(await page.evaluate(() => garmentQueueView.phase), 'ready');
-    assert.ok(await page.evaluate(() => garmentQueueTasks.length >= 1));
-    assert.equal(await page.$$eval('#garmentQueueList .ops-task', rows => rows.length), await page.evaluate(() => garmentQueueTasks.length));
-    assert.equal(await page.$$eval('#garmentQueueList .ops-task[data-task-type="exception"]', rows => rows.length), await page.evaluate(() => garmentQueueTasks.length));
-    assert.ok((await page.$eval('#garmentQueueList', el => el.textContent)).includes('顾客已确认处理结果'));
-    assert.deepEqual(await page.$$eval('#garmentQueueList .ops-task:first-child .ops-task-actions button', buttons => buttons.map(button => button.textContent)), ['处理 / 历史', '查看衣物']);
-    const exceptionGarmentNo = await page.evaluate(() => currentOrderGarments[0].garmentNo);
-    // 隔离服务是内存态，历史运行可能留下其它异常任务：按衣物号定位本次任务的行，不假设首行。
-    const exceptionRowIndex = await page.evaluate(no => garmentQueueTasks.findIndex(task => task.garment?.garmentNo === no), exceptionGarmentNo);
-    assert.ok(exceptionRowIndex >= 0, 'current garment appears in the resolved-exception queue');
-    const exceptionRow = `#garmentQueueList .ops-task:nth-child(${exceptionRowIndex + 1})`;
-    assert.ok((await page.$eval(exceptionRow, el => el.textContent)).includes(exceptionGarmentNo));
-    await page.click(`${exceptionRow} .mini-btn:not(.ok)`);
-    await page.waitForFunction(no => !document.getElementById('garmentExceptionPanel').classList.contains('hidden') && document.querySelector('#garmentExceptionPanel h3')?.textContent.includes(no), {}, exceptionGarmentNo);
-    assert.equal(await page.$eval('#exceptionResolutionForm button[type="submit"]', button => button.disabled), false, 'garment is still in exception status, so the resolution form stays writable');
-    await page.click('#garmentExceptionPanel .member-close-button');
-    assert.equal(await page.$eval('#garmentExceptionPanel', panel => panel.classList.contains('hidden')), true);
-    await page.evaluate(() => { window.savedOrderView = currentOrder; document.getElementById('orderNo').value = ''; showOrderList(); });
-    // 处理面板的平滑滚动可能仍在动画：先取消滚动并等两帧布局稳定，避免点击落空（时序抖动，非功能问题）。
-    const viewQueueButton = selector => {
-      document.querySelector(selector).scrollIntoView({ behavior: 'instant', block: 'center' });
-      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    };
-    await page.evaluate(viewQueueButton, `${exceptionRow} .mini-btn.ok`);
-    await page.click(`${exceptionRow} .mini-btn.ok`);
-    await page.waitForFunction(id => currentOrder?.id === id, {}, await page.evaluate(() => window.savedOrderView.id));
-    // 空态：无匹配待办时显示引导，不残留任务行。
-    await page.evaluate(() => { document.getElementById('garmentQueueType').value = 'missing'; document.getElementById('garmentQueueOrderStatus').value = 'cancelled'; });
-    await queueLoad(1);
-    assert.equal(await page.$eval('#garmentQueueList .order-empty-title', el => el.textContent), '当前没有符合条件的待办任务');
-    assert.equal(await page.$$eval('#garmentQueueList .ops-task', rows => rows.length), 0);
-    // 失败态：显示服务端消息，重试按钮恢复列表（隔离数据不足一页，故无分页）。
-    await page.evaluate(() => {
-      document.getElementById('garmentQueueType').value = 'all'; document.getElementById('garmentQueueOrderStatus').value = '';
-      window.queueFetch = window.fetch;
-      window.fetch = (url, options) => String(url).includes('/staff/garment-work-queue')
-        ? Promise.resolve(new Response(JSON.stringify({ message: '模拟待办暂不可用' }), { status: 503, headers: { 'Content-Type': 'application/json' } }))
-        : window.queueFetch(url, options);
-    });
-    await queueLoad(1);
-    await page.waitForSelector('#garmentQueueList .order-error');
-    assert.ok((await page.$eval('#garmentQueueList .order-error', el => el.textContent)).includes('模拟待办暂不可用'));
-    assert.equal(await page.$('#garmentQueueList .online-ledger-pagination'), null, 'no pager for an error state');
-    await page.evaluate(() => { window.fetch = window.queueFetch; });
-    await page.click('#garmentQueueList .order-error .mini-btn');
-    await page.waitForFunction(() => garmentQueueView.phase === 'ready' && document.querySelectorAll('#garmentQueueList .ops-task').length >= 1);
-    // 分页接线（明确夹具）：共 3 页，按钮触发真实翻页请求并携带正确 page 参数。
-    await page.evaluate(() => {
-      window.queueFetch = window.fetch;
-      window.garmentQueueRequests = [];
-      window.fetch = (url, options) => {
-        if (!String(url).includes('/staff/garment-work-queue')) return window.queueFetch(url, options);
-        const params = new URL(String(url), location.origin).searchParams; window.garmentQueueRequests.push(params);
-        const current = Number(params.get('page'));
-        return Promise.resolve(new Response(JSON.stringify({ items: [{ taskType: 'review', garment: { garmentNo: 'JF-PAGER-GARMENT' }, order: { orderNo: 'JF-PAGER-ORDER', status: 'washing' }, detail: '分页夹具任务' }], total: 45, page: current, totalPages: 3, slaHours: 48, warningHours: 6 }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-      };
-    });
-    await queueLoad(1);
-    await page.waitForFunction(() => document.querySelector('#garmentQueueList .online-ledger-pagination')?.textContent.includes('共 45 项 · 第 1/3 页'));
-    assert.equal(await page.$eval('#garmentQueueList .online-ledger-pagination button:first-child', button => button.disabled), true);
-    assert.equal(await page.$eval('#garmentQueueList .online-ledger-pagination button:last-child', button => button.disabled), false);
-    assert.ok((await page.$eval('#garmentQueueList', el => el.textContent)).includes('待复核') && (await page.$eval('#garmentQueueList', el => el.textContent)).includes('JF-PAGER-GARMENT · 洗护中'));
-    await page.click('#garmentQueueList .online-ledger-pagination button:last-child');
-    await page.waitForFunction(() => document.querySelector('#garmentQueueList .online-ledger-pagination')?.textContent.includes('第 2/3 页'));
-    assert.equal(await page.evaluate(() => window.garmentQueueRequests.at(-1).get('page')), '2');
-    await page.click('#garmentQueueList .online-ledger-pagination button:first-child');
-    await page.waitForFunction(() => document.querySelector('#garmentQueueList .online-ledger-pagination')?.textContent.includes('第 1/3 页'));
-    await page.evaluate(() => { window.fetch = window.queueFetch; });
-    await queueLoad(1);
-    await page.waitForFunction(() => garmentQueueView.phase === 'ready' && !document.querySelector('#garmentQueueList .order-loading'));
-    // 手机宽度下任务行纵向排列，不产生横向溢出。
-    await page.setViewport({ width: 390, height: 1000 });
-    assert.equal(await page.$eval('#garmentQueueList .ops-task', row => getComputedStyle(row).flexDirection), 'column');
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Garment queue horizontal overflow at 390px');
-    await page.setViewport({ width: 1280, height: 1000 });
-    // “查看衣物”经由 openGarmentOrder 把订单号写入了搜索框（既有行为），复原以免影响后续全量列表断言。
-    // 与原流程一致：loadOrder 不刷新衣物列表，推进前须经 loadGarments 取得最新版本。
+    // 内部备注：非受控输入 → 真实点击“保存备注”→ 经典脚本 POST 并以服务端返回回写清单；重挂载后输入框仍是已保存的值。
+    assert.equal(await page.evaluate(() => [typeof reviewGarments, typeof advanceGarment, typeof loadGarmentQueue].join()), 'undefined,undefined,undefined', 'garment flow entry points are gone from the classic script');
+    const noteSelector = '#gList .g-item .g-note';
+    await page.type(`${noteSelector} textarea`, '  领口污渍，顾客嘱咐低温  ');
+    await page.click(`${noteSelector} button`);
+    await page.waitForFunction(() => document.getElementById('msg').textContent === '内部备注已保存');
+    assert.equal(await page.evaluate(() => currentOrderGarments[0].internalNote), '领口污渍，顾客嘱咐低温');
+    assert.equal(await page.$eval(`${noteSelector} textarea`, el => el.value), '领口污渍，顾客嘱咐低温');
+    assert.equal(await page.evaluate(() => currentOrderGarments[0].status), 'received', 'saving a note does not move garment status');
+    await page.type(`${noteSelector} textarea`, '!!');
+    await page.click(`${noteSelector} button`);
+    await page.waitForFunction(() => currentOrderGarments[0].internalNote === '领口污渍，顾客嘱咐低温!!');
+    // 清空备注：空值落库为 null 并提示已清空。
+    await page.$eval(`${noteSelector} textarea`, el => { el.value = '  '; });
+    await page.click(`${noteSelector} button`);
+    await page.waitForFunction(() => document.getElementById('msg').textContent === '内部备注已清空');
+    assert.equal(await page.evaluate(() => currentOrderGarments[0].internalNote), null);
+    // 扫码卡片只读：展示备注，不提供任何状态流转按钮。
+    const scannedNo = await page.evaluate(() => currentOrderGarments[0].garmentNo);
+    await page.type(`${noteSelector} textarea`, '交接时注意纽扣');
+    await page.click(`${noteSelector} button`);
+    await page.waitForFunction(() => currentOrderGarments[0].internalNote === '交接时注意纽扣');
+    await page.evaluate(no => loadGarmentByNo(no), scannedNo);
+    await page.waitForFunction(no => document.getElementById('gmTitle').textContent.includes(no) && !document.getElementById('garmentInfoCard').classList.contains('hidden'), {}, scannedNo);
+    assert.ok((await page.$eval('#gmStatus', el => el.textContent)).includes('内部备注：交接时注意纽扣'));
+    assert.deepEqual(await page.$$eval('#gmActions button', buttons => buttons.map(button => button.textContent)), []);
+    await page.evaluate(() => advanceOrder('washing', '洗护中'));
+    await page.waitForFunction(() => currentOrder.status === 'washing');
+    // （洗护待办队列与衣物异常处理面板已下线：相关断言随功能删除。）
     await page.evaluate(id => { document.getElementById('orderNo').value = ''; loadOrder(id); }, order.id);
-    await page.waitForFunction(id => currentOrder?.id === id, {}, order.id);
-    await page.evaluate(id => loadGarments(id), order.id);
-    await page.waitForFunction(id => currentOrderGarments[0]?.orderId === id || currentOrderGarments.length > 0, {}, order.id);
-    await page.evaluate(() => advanceGarment(currentOrderGarments[0], 'washing', '洗护中'));
-    await page.waitForFunction(() => currentOrderGarments[0]?.status === 'washing');
     await page.evaluate(() => refundOrder());
     const refundMeta = await page.$eval('#oMeta', el => el.textContent);
     assert.ok(refundMeta.includes('退款店员：key'));
@@ -797,7 +686,7 @@ async function main() {
     await page.evaluate(() => searchOfflineCustomers());
     assert.equal(await page.evaluate(() => offlineProfiles.length), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: tab pages parsed inside main and rendered at the top when switching (catalog/ext/member/content/team/stats/marketing/redeem), PASS: React offline order form (controlled fields, customer search error/retry/select, slot picker clicks, row add/remove and 100-row cap, address book error/empty/retry/default autofill, all controls locked while a request is pending), PASS: React garment entry form (controlled inputs persist drafts, add/remove rows, 50-row cap, photo upload failure/success/remove, controls disabled while saving, double submit sends once), React exception panel (form wired to legacy submit, remount with server values, read-only/loading/error states, close clears DOM), React order detail (payment box, transition/refund actions wired to legacy script, remount after payment), React garment list (summary, flow steps, review state, row actions, photo input), React garment queue (rows match view state, exception/order buttons, empty, 503 retry, pager wiring via explicit fixture, mobile stacking), React order status tabs and bulk toolbar (11-tab contract, real click switches filters and highlight, closed tab, type filter resets status, select-all click, controlled target kept across reload, empty target/selection/declined confirm send nothing, busy disables and blocks resubmit, one real transition request), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/exception, online CSV export, profile workflows and 1280px/390px overflow checks.');
+    console.log('PASS: tab pages parsed inside main and rendered at the top when switching (catalog/ext/member/content/team/stats/marketing/redeem), PASS: React offline order form (controlled fields, customer search error/retry/select, slot picker clicks, row add/remove and 100-row cap, address book error/empty/retry/default autofill, all controls locked while a request is pending), PASS: React garment entry form (controlled inputs persist drafts, add/remove rows, 50-row cap, photo upload failure/success/remove, controls disabled while saving, double submit sends once), React garment list (piece count, no per-garment status flow, row actions, photo input, per-garment internal note save/clear, read-only scan card),React order status tabs and bulk toolbar (11-tab contract, real click switches filters and highlight, closed tab, type filter resets status, select-all click, controlled target kept across reload, empty target/selection/declined confirm send nothing, busy disables and blocks resubmit, one real transition request), React order queue (7-cell DOM contract, keyboard open, controlled select/select-all, pagination buttons, 503 retry, empty state, mobile address cell), React stats report (trend bars/top products), all-order pagination beyond 50, miniapp-style slot selection/restore, profile address autofill, offline balance ledger filtering/pagination/rendering, draft idempotency, double submit, payment/refund, garment print/internal note, online CSV export, profile workflows and 1280px/390px overflow checks.');
   } finally { if (browser.connected) await browser.close().catch(error => console.error('Browser cleanup:', error.message)); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

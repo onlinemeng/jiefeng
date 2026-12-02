@@ -335,6 +335,11 @@ button:not(:disabled):not(.tab-btn) { transition: color var(--ui-fast), backgrou
 .g-item-head > span:first-child { overflow-wrap:anywhere; }
 .g-item-actions { display:flex; flex-wrap:wrap; gap:7px; margin-top:10px; }
 .g-item-actions .mini-btn { margin:0; }
+/* 逐件档案的内部备注（仅后台可见）：文本框占满一行，保存按钮靠右 */
+.g-note { display:flex; align-items:flex-start; gap:6px; margin-top:10px; }
+.g-note-input { width:100%; box-sizing:border-box; font:inherit; font-size:13px; padding:8px 10px; border:1px solid var(--ui-line); border-radius:var(--ui-radius-sm); background:#fff; color:var(--ui-text); resize:vertical; flex:1 1 auto; min-width:0; }
+.g-note-input:focus { outline:2px solid var(--ui-focus); outline-offset:1px; }
+.g-note .mini-btn { flex:0 0 auto; width:auto; margin:0; }
 .g-btns { flex-wrap:wrap; }
 .g-btns button { min-height:42px; }
 .g-btns button:disabled { opacity:.55; cursor:not-allowed; }

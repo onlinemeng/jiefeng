@@ -54,11 +54,24 @@ function OrderMeta({ order, isGroupOrder, offline }) {
   </>
 }
 
+/** 操作按钮文案：按目标状态用动词短句（用户决定，2026-12-02）；异常态下的按钮是"恢复到某状态"，前缀不同。未命中的状态回退服务端 statusText。 */
+const ADVANCE_LABELS = {
+  received: '确认收衣',
+  washing: '开始洗护',
+  qc: '送质检',
+  pending_delivery: '质检完成 · 待送回',
+  delivering: '安排送衣',
+  completed: '完成订单',
+  cancelled: '取消订单',
+  exception: '标记异常',
+}
+const advanceLabel = (order, next) => order.status === 'exception' && next.status !== 'exception' ? `恢复：${next.statusText}` : (ADVANCE_LABELS[next.status] || next.statusText)
+
 /** 状态推进与资金操作：只渲染服务端给出的可选项，非法流转仍由服务端兜底。 */
 function OrderActions({ order, isGroupOrder, offline }) {
   const terminal = TERMINAL.has(order.status)
   return <>
-    {(order.nextStatuses || []).map(next => <button key={next.status} type="button" className={next.status === 'exception' || next.status === 'cancelled' ? 'btn-line' : 'btn-gold'} onClick={() => callLegacy('advanceOrder', null, next.status, next.statusText)}>转为：{next.statusText}</button>)}
+    {(order.nextStatuses || []).map(next => <button key={next.status} type="button" className={next.status === 'exception' || next.status === 'cancelled' ? 'btn-line' : 'btn-gold'} onClick={() => callLegacy('advanceOrder', null, next.status, next.statusText)}>{advanceLabel(order, next)}</button>)}
     {offline && order.payStatus === 'unpaid' && order.status === 'pending_pay' ? <>
       {order.customerProfileId ? <div className="offline-payment-box">
         <b>会员余额支付</b>

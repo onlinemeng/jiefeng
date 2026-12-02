@@ -158,6 +158,7 @@ export class GarmentsService {
         photoAudit: item.photoUrls.map((url) => ({ url, purpose: 'intake', staffId, uploadedAt: now.toISOString() })),
         status: 'received',
         statusNote: null,
+        internalNote: null,
         statusUpdatedAt: now.toISOString(),
         version: 1,
         createdBy: staffId,
@@ -489,6 +490,30 @@ export class GarmentsService {
     return this.toStaffDto(garment);
   }
 
+  /** 门店：写内部备注。不是档案/状态变更：不加 version、不动订单 garmentRevision，已完结订单也可记。 */
+  async saveInternalNote(id: string, note: string | undefined, staffId = 'key') {
+    const internalNote = (note ?? '').trim() || null;
+    if (internalNote && internalNote.length > 500) throw new BadRequestException('内部备注不能超过 500 字');
+    if (this.prisma.enabled) {
+      const { count } = await this.prisma.garment.updateMany({
+        where: { id },
+        data: { internalNote, updatedBy: staffId },
+      });
+      if (!count) throw new NotFoundException('衣物不存在');
+      const garment = await this.prisma.garment.findUnique({
+        where: { id },
+        include: { statusLogs: { orderBy: { createdAt: 'asc' } } },
+      });
+      return this.toStaffDto(garment);
+    }
+    const current = this.mem.get(id);
+    if (!current) throw new NotFoundException('衣物不存在');
+    current.internalNote = internalNote;
+    current.updatedBy = staffId;
+    current.updatedAt = new Date().toISOString();
+    return this.toStaffDto(current);
+  }
+
   /** 门店：条件推进衣物状态并写状态流水；重复目标状态幂等返回。 */
   async advance(id: string, target: string, expectedVersion?: number, note?: string, staffId = 'key') {
     const statusNote = note?.trim() || null;
@@ -726,6 +751,7 @@ export class GarmentsService {
       requestKey: garment.requestKey ?? null,
       requestHash: garment.requestHash ?? null,
       statusNote: garment.statusNote ?? null,
+      internalNote: garment.internalNote ?? null, // 仅门店端 DTO 输出；顾客端 toDto 不含
       exceptionOwner: garment.exceptionOwner ?? null,
       exceptionStage: garment.exceptionStage || 'awaiting_review',
       exceptionResult: garment.exceptionResult ?? null,

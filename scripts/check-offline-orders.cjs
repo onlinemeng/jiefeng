@@ -146,7 +146,7 @@ async function main() {
     await request(`/staff/orders/${created.id}/garments`, 'POST', { items: [{ category: '外套' }] }, admin, 400);
     const workspace = await request(`/staff/orders/${created.id}/garment-workspace`);
     assert.equal(workspace.actualCount, 1); assert.equal(workspace.expectedCount, 1); assert.equal(workspace.revision, 1); assert.equal(workspace.review.garmentReviewStatus, 'pending');
-    await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'washing' }, admin, 400);
+    // 2026-12-02：订单转洗护中不再要求建档复核（复核接口仍可用，见下）；"未建档不能推进"在下方 online 订单处验证。
     await request(`/staff/garments/${garments[0].id}/status`, 'POST', { status: 'washing', expectedVersion: 1 }, admin, 400);
     await request(`/staff/orders/${created.id}/garments/review`, 'POST', { status: 'reviewed', revision: 99 }, admin, 409);
     const reviewed = await request(`/staff/orders/${created.id}/garments/review`, 'POST', { status: 'reviewed', revision: 1 });
@@ -173,11 +173,29 @@ async function main() {
     assert.equal(edited.version, 5);
     const invalidated = await request(`/staff/orders/${created.id}/garment-workspace`);
     assert.equal(invalidated.revision, 2); assert.equal(invalidated.review.garmentReviewStatus, 'pending');
-    await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'washing' }, admin, 400);
     await request(`/staff/orders/${created.id}/garments/review`, 'POST', { status: 'reviewed', revision: 2 });
+    // 内部备注（仅门店端）：trim、≤500、空串清空；不改档案 version / 订单 revision / 复核状态；衣物码查询与清单都带。
+    await request(`/staff/garments/${garments[0].id}/note`, 'POST', { note: 'x'.repeat(501) }, admin, 400);
+    await request(`/staff/garments/missing/note`, 'POST', { note: 'n' }, admin, 404);
+    const noted = await request(`/staff/garments/${garments[0].id}/note`, 'POST', { note: '  袖口有旧污，勿用漂白  ' });
+    assert.equal(noted.internalNote, '袖口有旧污，勿用漂白'); assert.equal(noted.version, 5); assert.equal(noted.updatedBy, 'key');
+    const afterNote = await request(`/staff/orders/${created.id}/garment-workspace`); assert.equal(afterNote.revision, 2); assert.equal(afterNote.review.garmentReviewStatus, 'reviewed');
+    assert.equal((await request(`/staff/orders/${created.id}/garments`))[0].internalNote, '袖口有旧污，勿用漂白');
+    assert.equal((await request(`/staff/garments/${garments[0].garmentNo}`)).internalNote, '袖口有旧污，勿用漂白');
+    await request(`/staff/garments/${garments[0].id}/note`, 'POST', { note: '' });
+    assert.equal((await request(`/staff/orders/${created.id}/garments`))[0].internalNote, null);
+    checks++;
+    console.log('PASS: garment internal note is staff-only, trimmed, capped, does not bump version/revision, empty clears.');
     await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'washing' });
     for (const status of ['qc', 'pending_delivery', 'delivering']) await request(`/staff/orders/${created.id}/status`, 'POST', { status });
-    await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'completed' }, admin, 400);
+    // 2026-12-02：衣物不再单独流转状态，"所有衣物 done"不再是完成整单的门禁。单独建一单验证：建档后衣物仍为 received 即可一路到已完成。
+    const doneOrder = await request('/staff/orders/offline', 'POST', draft(profile, product, { remark: '完成门禁验证' }));
+    await request(`/staff/orders/${doneOrder.id}/offline-payment`, 'POST', { channel: 'cash', amountFen: doneOrder.payableFen });
+    await request(`/staff/orders/${doneOrder.id}/status`, 'POST', { status: 'received' });
+    await request(`/staff/orders/${doneOrder.id}/garments`, 'POST', { items: [{ requestKey: 'verify-done-gate-001', category: '外套' }] });
+    for (const status of ['washing', 'qc', 'pending_delivery', 'completed']) await request(`/staff/orders/${doneOrder.id}/status`, 'POST', { status });
+    // 衣物状态不随订单流转：订单已完成，衣物仍是“已收衣”。
+    assert.equal((await request(`/staff/orders/${doneOrder.id}/garments`))[0].status, 'received');
     await request(`/staff/orders/${created.id}/note`, 'POST', { note: '交接备注' });
     assert.equal((await request(`/staff/orders/${created.id}`)).staffNote, '交接备注');
     const mine = await request('/orders/mine', 'GET', undefined, auth(customer.token)); assert.ok(!mine.some(o => o.id === created.id));
@@ -204,10 +222,16 @@ async function main() {
     await request(`/staff/orders/${online.id}/offline-payment`, 'POST', { channel: 'cash', amountFen: online.payableFen }, admin, 400);
     const onlinePaid = await request(`/orders/${online.id}/mock-pay`, 'POST', {}, auth(customer.token)); assert.equal(onlinePaid.payStatus, 'paid');
     await request(`/staff/orders/${online.id}/status`, 'POST', { status: 'received' });
+    // 唯一保留的门禁：洗护中要求本单至少建过一件衣物档案（完成只能经洗护中→…→待送回到达，故同样被间接守住）。
+    {
+      const blocked = await request(`/staff/orders/${online.id}/status`, 'POST', { status: 'washing' }, admin, 400);
+      assert.match(blocked.message, /逐件建档/, 'washing without garments must be blocked by the archive gate');
+    }
     await request(`/staff/orders/${online.id}/garments`, 'POST', { items: [{ requestKey: 'verify-online-garment-001', category: '上衣', desc: '顾客可见档案' }] });
     const customerGarments = await request(`/orders/${online.id}/garments`, 'GET', undefined, auth(customer.token));
     assert.equal(customerGarments.length, 1); assert.equal(customerGarments[0].requestHash, undefined);
     assert.equal(customerGarments[0].createdBy, undefined); assert.equal(customerGarments[0].statusLogs, undefined);
+    assert.equal(customerGarments[0].internalNote, undefined, 'customer garment DTO must not expose internalNote');
     await request(`/staff/orders/${online.id}/refund`, 'POST', {});
     const dashboard = await request('/staff/stats/dashboard');
     const orders = app.get(OrdersService).listForStatistics();
@@ -220,7 +244,8 @@ async function main() {
     const allOrderNos = app.get(OrdersService).listForStatistics().map(o => o.orderNo);
     assert.equal(new Set(allOrderNos).size, allOrderNos.length, 'order numbers must be unique across online and offline orders');
     assert.ok(dashboard.topProducts.length);
-    assert.equal(dashboard.sourceBreakdown.offline.orders, 3);
+    // 门店代录（含上方完成流转验证的 doneOrder）计入线下来源；小程序单已退款/取消，不计收入。
+    assert.equal(dashboard.sourceBreakdown.offline.orders, 4);
     assert.equal(dashboard.sourceBreakdown.offline.revenueFen, dashboard.today.totalRevenueFen);
     assert.equal(dashboard.sourceBreakdown.online.orders, 0);
     const { StatsService } = require(path.join(root, 'src/stats/stats.service'));

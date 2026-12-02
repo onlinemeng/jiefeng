@@ -12,6 +12,7 @@ import { CreateGarmentsDto } from './create-garments.dto';
 import { AdvanceGarmentDto } from './advance-garment.dto';
 import { UpdateGarmentDto } from './garment-photo.dto';
 import { ReviewGarmentsDto } from './review-garments.dto';
+import { GarmentNoteDto } from './garment-note.dto';
 
 /**
  * 门店衣物追踪操作台。
@@ -55,6 +56,12 @@ export class StaffGarmentsController {
   @Post('garments/:id/photos')
   addPhotos(@Param('id') id: string, @Body() dto: UpdateGarmentDto, @Req() req: any) {
     return this.garments.updateGarment(id, dto, req.staffActor || 'key');
+  }
+
+  /** 门店内部备注（仅后台可见）；不改档案版本，不受订单状态限制 */
+  @Post('garments/:id/note')
+  saveNote(@Param('id') id: string, @Body() dto: GarmentNoteDto, @Req() req: any) {
+    return this.garments.saveInternalNote(id, dto.note, req.staffActor || 'key');
   }
 
   @Get('garment-work-queue')

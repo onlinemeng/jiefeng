@@ -511,6 +511,7 @@ model Garment {
   order       WashOrder @relation(fields: [orderId], references: [id])
   category    String
   desc        String?
+  internalNote String? @db.VarChar(500) // 门店内部备注（仅后台可见，不返回小程序端）
   photoUrls   Json? // 收衣拍照 URL 数组（MySQL 无数组列，用 Json 存储）
   status      String   @default("received") // received/washing/qc/packing/done/exception
   statusNote  String?  @db.VarChar(500)

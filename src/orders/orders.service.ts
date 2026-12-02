@@ -608,19 +608,13 @@ export class OrdersService {
     return this.toStaffDto(order);
   }
 
+  /**
+   * 订单状态是洗护进度的唯一来源（2026-12-02 起衣物不再单独流转状态、建档不再复核）：
+   * 洗护中 / 已完成只要求本单已建过至少一件衣物档案。复核状态与衣物状态字段仍保留，但不再作为门禁。
+   */
   private assertGarmentsReady(order: any, garments: any[], target: string) {
     if (!['washing', 'completed'].includes(target)) return;
-    if (!garments.length) throw new BadRequestException('请先完成逐件建档，再推进订单洗护');
-    if (target === 'washing') {
-      const revision = Number(order.garmentRevision || 0);
-      const reviewedRevision = Number(order.garmentReviewedRevision || 0);
-      if (order.garmentReviewStatus !== 'reviewed' || reviewedRevision !== revision) {
-        throw new BadRequestException('衣物档案尚未复核或复核后又有修改，请重新复核');
-      }
-    }
-    if (target === 'completed' && garments.some(garment => garment.status !== 'done')) {
-      throw new BadRequestException('仍有衣物未完成洗护，不能完成整单');
-    }
+    if (!garments.length) throw new BadRequestException('请先完成逐件建档，再推进订单');
   }
 
   /**

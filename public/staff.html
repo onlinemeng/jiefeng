@@ -485,18 +485,6 @@
   <!-- 页签：订单处理 + 衣物追踪 -->
   <div class="tab-page hidden" id="tab-order">
     <div class="page-head"><h2>订单工作台</h2><p>全部订单分页处理 · 每页 10 笔 · 异常订单优先处理 · 订单状态以服务端校验为准</p><p class="order-access-note"><strong>权限与退款说明</strong><span>当前门店密钥或有效在职店员均可处理订单；退款入口仅对有支付记录的未完结订单显示。</span></p></div>
-    <div class="card" id="garmentOpsCard">
-      <div class="member-card-title"><div><span class="member-eyebrow">GARMENT OPERATIONS</span><h3>洗护待办与异常处理</h3></div><span class="member-domain-label">当前门店</span></div>
-      <div class="member-filter-bar ops-filters">
-        <div><label for="garmentQueueType">待办队列</label><select id="garmentQueueType" onchange="loadGarmentQueue(1)"><option value="all">全部</option><option value="missing">待建档</option><option value="review">待复核</option><option value="count_mismatch">件数不符</option><option value="exception">异常衣物</option><option value="overdue">即将超时 / 已超时</option></select></div>
-        <div><label for="garmentExceptionStage">异常处理阶段</label><select id="garmentExceptionStage" onchange="document.getElementById('garmentQueueType').value=this.value?'exception':'all';loadGarmentQueue(1)"><option value="">全部未解决异常</option><option value="awaiting_review">待复检</option><option value="awaiting_customer">待顾客确认</option><option value="unresolved_long">长期未解决</option><option value="resolved">已解决</option></select></div>
-        <div><label for="garmentQueueOrderStatus">订单状态</label><select id="garmentQueueOrderStatus" onchange="loadGarmentQueue(1)"><option value="">全部状态</option><option value="received">已收衣</option><option value="washing">洗护中</option><option value="qc">质检中</option><option value="pending_delivery">待送回</option><option value="delivering">送回中</option><option value="completed">已完成（异常历史）</option><option value="cancelled">已取消（异常历史）</option></select></div>
-        <button class="btn-primary" type="button" onclick="loadGarmentQueue(1)">刷新队列</button>
-      </div>
-      <p id="garmentQueueScope" class="member-field-note">当前门店 · 待办按订单和衣物实时汇总；时限按服务端配置计算。</p>
-      <div id="garmentQueueList" aria-live="polite"></div>
-      <div id="garmentExceptionPanel" class="member-detail-panel hidden" aria-live="polite"></div>
-    </div>
     <div class="card" id="orderCard">
       <label for="orderNo">搜索订单或扫码查询衣物</label>
       <div class="order-toolbar" id="orderFilterMount">
@@ -539,14 +527,12 @@
         <div id="oActions"></div>
         <div class="order-note-box"><label for="oStaffNote">店员内部备注（仅后台可见）</label><textarea id="oStaffNote" maxlength="2000" placeholder="记录异常原因、顾客沟通或交接事项"></textarea><button class="mini-btn" style="margin-top:8px" onclick="saveOrderNote()">保存内部备注</button><div class="coupon-meta" style="font-size:12px">顾客下单备注只读展示，不会被此处覆盖。</div></div>
       </div>
-      <!-- 衣物追踪：逐件建档 + 状态流转 -->
+      <!-- 衣物追踪：逐件建档（档案 + 照片 + 内部备注）；洗护进度以订单状态为准，衣物不再单独流转状态 -->
       <div class="g-sec" id="orderGarmentSection">
         <div class="g-section-heading">
           <div><label>衣物追踪 · 逐件建档</label><div class="g-order-context" id="gOrderContext">当前订单：等待加载…</div></div>
-          <div class="g-review-state" id="gReviewState"></div>
         </div>
-        <!-- 汇总/流程步骤/复核状态/档案列表由 React（staff-ui/garment-list.jsx）经 portal 渲染；录入表单 #gForm 仍为经典脚本 -->
-        <div class="g-flow" id="gFlow" aria-label="衣物建档流程"></div>
+        <!-- 件数汇总/档案列表由 React（staff-ui/garment-list.jsx）经 portal 渲染；录入表单 #gForm 仍为经典脚本 -->
         <div id="garmentListMount" hidden></div>
         <div id="gSummary" class="g-summary" aria-live="polite"></div>
         <div id="gList"></div>
@@ -554,7 +540,6 @@
         <div class="g-btns">
           <button class="btn-line" type="button" onclick="addGarmentRow()">＋ 添加一件</button>
           <button class="btn-gold" id="gSubmitBtn" type="button" onclick="submitGarments()">提交建档</button>
-          <button class="btn-line" id="gReviewBtn" type="button" onclick="reviewGarments()" disabled>复核本单建档</button>
           <button class="btn-line" id="gPrintAllBtn" type="button" onclick="printGarmentLabels(currentOrderGarments)" disabled>打印本单水洗唛</button>
         </div>
         <div class="g-hint" id="gHint" role="status" aria-live="polite"></div>
@@ -698,10 +683,8 @@
 <script type="module" src="staff-components/member-profiles.js"></script>
 <script type="module" src="staff-components/member-balance.js"></script>
 <script type="module" src="staff-components/stats-report.js"></script>
-<script type="module" src="staff-components/garment-queue.js"></script>
 <script type="module" src="staff-components/order-detail.js"></script>
 <script type="module" src="staff-components/garment-list.js"></script>
-<script type="module" src="staff-components/exception-panel.js"></script>
 <script type="module" src="staff-components/garment-form.js"></script>
 <script>
 const API = location.origin + '/api';
@@ -756,7 +739,7 @@ function switchTab(name) {
   });
   window.dispatchEvent(new CustomEvent('jf:tab-change', { detail: { name } }));
   if (name !== 'order' && typeof orderDetailRequestId !== 'undefined') orderDetailRequestId += 1;
-  if (name === 'order') { loadOrderList(); loadGarmentQueue(); if (!offlineProducts.length) loadOfflineProducts(); }
+  if (name === 'order') { loadOrderList(); if (!offlineProducts.length) loadOfflineProducts(); }
   if (name === 'content') loadContent();
   if (name === 'catalog') loadCatalog();
   if (name === 'team') loadTeam();
@@ -977,24 +960,14 @@ async function loadGarments(orderId) {
   }
 }
 
-function renderGarmentList(list, review = {}) {
+function renderGarmentList(list, meta = {}) {
   const rows = Array.isArray(list) ? list : [];
   currentOrderGarments = rows;
-  currentGarmentRevision = Number(review.revision || 0);
+  currentGarmentRevision = Number(meta.revision || 0);
   document.getElementById('gPrintAllBtn').disabled = rows.length === 0;
-  const reviewStatus = review.garmentReviewStatus || review.status;
-  const reviewed = reviewStatus === 'reviewed';
-  const summary = review.summary || rows.reduce((acc, g) => { acc[g.status] = (acc[g.status] || 0) + 1; return acc; }, {});
-  const expected = Number(review.expectedCount || rows.length);
-  document.getElementById('gReviewBtn').disabled = rows.length === 0 || reviewed || ['completed','cancelled'].includes(currentOrder?.status);
-  // 流程步骤状态与原实现逐项等价：先算 done，再算 active。
-  const notIntake = ['pending_pay','pending_pickup'].includes(currentOrder?.status);
-  const steps = {};
-  [['intake', !notIntake, notIntake], ['entry', rows.length > 0, !rows.length], ['review', reviewed, rows.length > 0 && !reviewed]].forEach(([name, done, active]) => {
-    steps[name] = done ? 'done' : active ? 'active' : '';
-  });
-  // 汇总/步骤/复核文案/档案列表由 React（staff-ui/garment-list.jsx）渲染；currentOrderGarments 仍是流转与打印的数据来源。
-  publishGarmentList({ phase: 'ready', orderId: currentOrder?.id, items: rows, summary, expected, reviewed, reviewedAt: review.garmentReviewedAt || '', revision: currentGarmentRevision, steps });
+  const expected = Number(meta.expectedCount || rows.length);
+  // 件数汇总与档案列表由 React（staff-ui/garment-list.jsx）渲染；currentOrderGarments 仍是打印与备注的数据来源。
+  publishGarmentList({ phase: 'ready', orderId: currentOrder?.id, items: rows, expected, revision: currentGarmentRevision });
 }
 
 /* Code 39 仅使用衣物编号包含的数字、大写字母和连字符；无需外部打印插件。 */
@@ -1254,57 +1227,7 @@ async function updateGarmentPhotos(garment, input) {
   } finally { input.disabled = false; input.value = ''; }
 }
 
-async function reviewGarments() {
-  if (!currentOrder) return;
-  const rows = document.querySelectorAll('#gList .g-item').length;
-  if (!rows) return showGHint('本单尚无衣物档案，无法复核。');
-  if (!confirm(`确认已逐件检查本单 ${rows} 件衣物的品类、备注与照片，并完成建档复核？此操作只记录复核，不改变洗护状态。`)) return;
-  const button = document.getElementById('gReviewBtn'); button.disabled = true; button.textContent = '复核中…';
-  try {
-    const res = await fetch(`${API}/staff/orders/${currentOrder.id}/garments/review`, {
-      method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'reviewed', revision: currentGarmentRevision })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || '复核失败');
-    toast(`建档复核完成 · ${data.garmentCount} 件`, true);
-    await loadGarments(currentOrder.id);
-  } catch (e) { button.disabled = false; showGHint(e.message || '复核失败，请重试'); toast(e.message || '复核失败', false); }
-  finally { button.textContent = '复核本单建档'; }
-}
-
-async function advanceGarment(garment, status, statusText) {
-  if (!garment || garment._advancing) return;
-  let note;
-  if (status === 'exception') {
-    note = prompt('请填写衣物异常原因（必填），例如：污渍未去除、纽扣缺失');
-    if (note === null) return;
-    if (!note.trim()) return showGHint('标记异常必须填写异常说明。');
-  }
-  garment._advancing = true;
-  try {
-    const res = await fetch(`${API}/staff/garments/${garment.id}/status`, {
-      method: 'POST',
-      headers: { ...headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status, expectedVersion: garment.version, note })
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      const message = Array.isArray(data.message) ? data.message[0] : (data.message || '操作失败');
-      if (res.status === 409 && currentOrder) await loadGarments(currentOrder.id);
-      throw new Error(message);
-    }
-    toast(`衣物已转为：${data.statusText}`, true);
-    if (currentOrder) await loadGarments(currentOrder.id);
-    if (!document.getElementById('garmentInfoCard').classList.contains('hidden')) {
-      await loadGarmentByNo(data.garmentNo);
-    }
-  } catch (e) {
-    toast(e.message || '网络异常', false);
-    showGHint(e.message || '衣物状态保存失败，请刷新后重试。');
-  } finally { garment._advancing = false; }
-}
-
-/** 扫衣物码查询单件（订单号输入框识别 JF...-MM 格式） */
+/** 衣物码查询单件（订单号输入框识别 JF...-MM 格式）：只展示档案与内部备注，不再提供衣物状态流转。 */
 async function loadGarmentByNo(no) {
   try {
     const res = await fetch(`${API}/staff/garments/${encodeURIComponent(no)}`, { headers: headers() });
@@ -1313,22 +1236,31 @@ async function loadGarmentByNo(no) {
     document.getElementById('gmTitle').textContent = `${g.garmentNo} · ${g.category}`;
     document.getElementById('gmMeta').textContent = g.desc ? `备注：${g.desc}` : '';
     const gmStatus = document.getElementById('gmStatus');
-    gmStatus.replaceChildren(Object.assign(document.createElement('span'), {
-      className: 'status ' + (g.status === 'done' ? 'status-used' : 'status-active'), textContent: g.statusText || ''
-    }));
-    const box = document.getElementById('gmActions');
-    box.innerHTML = '';
-    (g.nextStatuses || []).forEach(ns => {
-      const b = document.createElement('button');
-      b.className = ns.status === 'exception' ? 'btn-line' : 'btn-gold';
-      b.textContent = '转为：' + ns.statusText;
-      b.onclick = () => advanceGarment(g, ns.status, ns.statusText);
-      box.appendChild(b);
-    });
+    gmStatus.replaceChildren(Object.assign(document.createElement('div'), { className: 'coupon-meta', textContent: g.internalNote ? `内部备注：${g.internalNote}` : '' }));
+    document.getElementById('gmActions').replaceChildren();
     document.getElementById('garmentInfoCard').classList.remove('hidden');
   } catch (e) {
     toast('网络异常', false);
   }
+}
+
+/** 保存单件衣物的内部备注（仅后台可见）。不改档案版本；成功后原位更新列表，不整体重载以免打断正在编辑的行。 */
+async function saveGarmentNote(garment, note, button) {
+  if (!garment || button?.disabled) return;
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch(`${API}/staff/garments/${encodeURIComponent(garment.id)}/note`, {
+      method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ note: String(note ?? '') })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || '备注保存失败');
+    Object.assign(garment, data);
+    if (garmentListView.phase === 'ready') publishGarmentList({ ...garmentListView, items: [...currentOrderGarments] });
+    toast(data.internalNote ? '内部备注已保存' : '内部备注已清空', true);
+    return true; // 供 React 行把输入框回写为服务端规范值（裁剪后 / 清空）
+  } catch (e) {
+    toast(e.message || '网络异常，备注未保存', false);
+  } finally { if (button) button.disabled = false; }
 }
 
 async function advanceOrder(status, statusText) {
@@ -1871,67 +1803,6 @@ async function saveOrderNote() {
   finally { button.disabled = false; }
 }
 
-const EXCEPTION_STAGES = { awaiting_review: '待复检', awaiting_customer: '待顾客确认', unresolved_long: '长期未解决', resolved: '已解决' };
-let garmentQueueRequestSeq = 0;
-let garmentQueuePage = 1;
-let garmentQueueTasks = [];
-let exceptionPanelSeq = 0;
-async function loadGarmentQueue(page = 1) {
-  garmentQueuePage = page;
-  const seq = ++garmentQueueRequestSeq;
-  publishGarmentQueue({ phase: 'loading' });
-  const params = new URLSearchParams({ type: document.getElementById('garmentQueueType').value, exceptionStage: document.getElementById('garmentExceptionStage').value, orderStatus: document.getElementById('garmentQueueOrderStatus').value, page: String(page), pageSize: '20' });
-  try {
-    const res = await fetch(`${API}/staff/garment-work-queue?${params}`, { headers: headers() }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '待办加载失败');
-    if (seq !== garmentQueueRequestSeq) return;
-    garmentQueueTasks = data.items;
-    document.getElementById('garmentQueueScope').textContent = `当前门店 · ${data.total} 项待办 · 时限 ${data.slaHours || data.policy?.slaHours || 48} 小时，提前 ${data.warningHours || data.policy?.warningHours || 6} 小时预警；暂按订单创建时间计时，服务时限可配置。异常超过72小时列入长期未解决。`;
-    // 待办列表与分页由 React（staff-ui/garment-queue.jsx）渲染；garmentQueueTasks 仍是处理面板的数据来源。
-    publishGarmentQueue({ phase: 'ready', tasks: data.items, page: data.page || page, total: data.total, totalPages: data.totalPages });
-  } catch (e) { if (seq === garmentQueueRequestSeq) publishGarmentQueue({ phase: 'error', page, message: e.message || '待办加载失败' }); }
-}
-
-/** 洗护待办队列的视图状态，供 React 重挂载后重新发布。 */
-let garmentQueueView = { phase: 'idle' };
-function publishGarmentQueue(view = garmentQueueView) {
-  garmentQueueView = view;
-  window.dispatchEvent(new CustomEvent('jf:garment-queue', { detail: view }));
-}
-/** 异常处理面板的视图状态，供 React（staff-ui/exception-panel.jsx）渲染；挂载重发用。 */
-let exceptionPanelView = { phase: 'closed' };
-function publishExceptionPanel(view = exceptionPanelView) {
-  exceptionPanelView = view;
-  window.dispatchEvent(new CustomEvent('jf:exception-panel', { detail: view }));
-}
-function closeGarmentException() {
-  ++exceptionPanelSeq;
-  document.getElementById('garmentExceptionPanel').classList.add('hidden');
-  publishExceptionPanel({ phase: 'closed' });
-}
-async function showGarmentException(garment) {
-  const seq = ++exceptionPanelSeq;
-  const panel = document.getElementById('garmentExceptionPanel'); panel.classList.remove('hidden');
-  const task = garmentQueueTasks.find(item => item.garment?.id === garment.id);
-  const writable = garment.status === 'exception' && !['completed','cancelled'].includes(task?.order?.status || currentOrder?.status);
-  publishExceptionPanel({ phase: 'open', seq, garment, writable, history: { phase: 'loading', message: '正在读取处理历史…' }, saving: false, saveError: '' });
-  panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  try {
-    const res = await fetch(`${API}/staff/garments/${encodeURIComponent(garment.id)}/exception-history`, { headers: headers() }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '读取失败'); if (seq !== exceptionPanelSeq) return;
-    const rows = Array.isArray(data) ? data : data.items || data.history || [];
-    publishExceptionPanel({ ...exceptionPanelView, history: { phase: 'ready', rows } });
-  } catch (e) { if (seq === exceptionPanelSeq) publishExceptionPanel({ ...exceptionPanelView, history: { phase: 'error', message: e.message || '历史加载失败' } }); }
-}
-/** 保存跟进记录：校验、请求与过期判断在此；React 只负责把表单值原样传入。 */
-async function submitGarmentException(garment, { owner, result, stage }) {
-  if (!owner || !result) { publishExceptionPanel({ ...exceptionPanelView, saveError: '请填写责任人及处理结果。' }); return; }
-  const seq = exceptionPanelSeq;
-  publishExceptionPanel({ ...exceptionPanelView, saving: true, saveError: '' });
-  try {
-    const res = await fetch(`${API}/staff/garments/${encodeURIComponent(garment.id)}/exception-resolution`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ owner, result, stage, expectedVersion: garment.version }) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '保存失败');
-    toast('异常处理记录已保存', true); await loadGarmentQueue(garmentQueuePage); await showGarmentException(data);
-  } catch (e) { if (seq === exceptionPanelSeq) publishExceptionPanel({ ...exceptionPanelView, saveError: e.message || '保存失败，请重试' }); }
-  finally { if (seq === exceptionPanelSeq) publishExceptionPanel({ ...exceptionPanelView, saving: false }); }
-}
 async function openGarmentOrder(key) {
   if (!key) return;
   const previousOrder = currentOrder;
