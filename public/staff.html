@@ -921,17 +921,22 @@ async function lookup() {
   }
 }
 
+let redeemBusy = false;
 async function redeem() {
-  if (!await jfConfirm('确认核销该券？核销后不可恢复。')) return;
+  if (redeemBusy || (!currentCode && !currentPayload)) return;
+  const code = currentCode;
+  const payload = currentPayload;
+  redeemBusy = true; // 对话框不阻塞 JS：确认前先占住，避免连点弹出多个确认框；取消时释放
+  if (!await jfConfirm('确认核销该券？核销后不可恢复。')) { redeemBusy = false; return; }
   try {
     // 二维码载荷核销仍走验签接口；券码核销走按码接口
-    const res = currentPayload
+    const res = payload
       ? await fetch(`${API}/staff/coupons/redeem-qr`, {
           method: 'POST',
           headers: { ...headers(), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ payload: currentPayload })
+          body: JSON.stringify({ payload })
         })
-      : await fetch(`${API}/staff/coupons/${encodeURIComponent(currentCode)}/redeem`, {
+      : await fetch(`${API}/staff/coupons/${encodeURIComponent(code)}/redeem`, {
           method: 'POST', headers: headers()
         });
     const data = await res.json();
@@ -942,6 +947,8 @@ async function redeem() {
     document.getElementById('code').focus();
   } catch (e) {
     toast('网络异常', false);
+  } finally {
+    redeemBusy = false;
   }
 }
 
@@ -2728,8 +2735,10 @@ async function queryStored() {
   }
 }
 
+let storedIssueBusy = false;
 /** 发放储值卡（线下收款/活动赠送；服务端要求金额 > 0） */
 async function issueStored() {
+  if (storedIssueBusy) return;
   const key = memberQueryView.storedKey.trim();
   if (!key) return toast('请先在上方输入订单号或用户ID', false);
   const yuan = Number(memberQueryView.storedAmount);
@@ -2737,7 +2746,8 @@ async function issueStored() {
   const amountFen = Math.round(yuan * 100);
   if (amountFen <= 0) return toast('储值金额必须大于 0', false);
   const note = memberQueryView.storedNote.trim();
-  if (!await jfConfirm(`确认为该会员发放 ¥${(amountFen / 100).toFixed(2)} 储值卡？`)) return;
+  storedIssueBusy = true; // 对话框不阻塞 JS：确认前先占住，避免连点弹出多个确认框；取消时释放
+  if (!await jfConfirm(`确认为该会员发放 ¥${(amountFen / 100).toFixed(2)} 储值卡？`)) { storedIssueBusy = false; return; }
   try {
     const uid = await resolveUserId(key);
     const res = await fetch(`${API}/staff/marketing/stored-cards`, {
@@ -2752,6 +2762,8 @@ async function issueStored() {
     queryStored();
   } catch (e) {
     toast(e.message || '发放失败', false);
+  } finally {
+    storedIssueBusy = false;
   }
 }
 

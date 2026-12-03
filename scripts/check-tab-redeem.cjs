@@ -90,12 +90,16 @@ module.exports = async function runTab(target) {
     assert.equal(await page.evaluate(() => currentCode + '|' + currentPayload), '|');
     assert.equal(await page.$eval('#code', el => el.value), 'JFQ1.dead');
     check('lookup failures keep previous card + toast; network error toast; 返回重新输入 hides card and clears state', true);
-    // Redeem cancel → no request; accept → POST by code, toast, card hidden, input cleared + focused.
+    // Redeem cancel → no request; busy guard blocks re-entry while confirm is open and while request is in flight; accept → POST by code, toast, card hidden, input cleared + focused.
     await page.$eval('#code', el => { el.value = ''; }); await page.type('#code', 'JF-Q-1'); await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.getElementById('cName').textContent === '床品四件套 <团购>'); await settled();
-    await page.evaluate(() => { window.calls = []; window.toasts = []; }); clearDialogs(); await setDialogPlan([{ action: 'dismiss' }]);
-    await page.click('#redeemBtn'); await settled(); await settled();
-    assert.deepEqual(dialogs, ['confirm: 确认核销该券？核销后不可恢复。 → dismiss']);
+    await page.evaluate(() => { window.calls = []; window.toasts = []; }); clearDialogs(); await setDialogPlan([{ action: 'hold' }]);
+    await page.click('#redeemBtn');
+    await page.waitForSelector('#jfDialogRoot .jf-dialog');
+    await page.evaluate(() => { redeem(); redeem(); }); // 确认框开启期间重复触发不得排队第二个确认框
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('jfDialogRoot').hidden && !redeemBusy); await settled();
+    assert.deepEqual(dialogs, ['confirm: 确认核销该券？核销后不可恢复。 → hold']);
     assert.equal(await page.evaluate(() => window.calls.length), 0);
     await page.click('#redeemBtn');
     await page.waitForFunction(() => document.getElementById('couponCard').classList.contains('hidden')); await settled();
@@ -104,8 +108,8 @@ module.exports = async function runTab(target) {
     assert.equal(await page.$eval('#code', el => el.value), '');
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'code');
     assert.equal(await page.evaluate(() => currentCode + '|' + currentPayload), '|');
-    check('redeem: cancel sends nothing; accept → POST /redeem, success toast, card hidden, input cleared + refocused', true);
-    // QR redeem path; failure toast keeps card.
+    check('redeem: cancel + busy guard while confirm open send nothing; accept → POST /redeem, success toast, card hidden, input cleared + refocused', true);
+    // QR redeem path; failure toast keeps card; in-flight hold ignores duplicate redeem().
     await page.$eval('#code', el => { el.value = ''; }); await page.type('#code', 'JFQ1.abc-def'); await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.getElementById('cName').textContent === '二维码券'); await settled();
     await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.redeemFail = true; });
@@ -117,6 +121,8 @@ module.exports = async function runTab(target) {
     await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.redeemFail = false; window.mode.hold = true; });
     await page.click('#redeemBtn');
     await page.waitForFunction(() => window.calls.length === 1);
+    await page.evaluate(() => redeem()); // 请求飞行期间重复调用不发第二次请求
+    assert.equal(await page.evaluate(() => window.calls.length), 1);
     assert.equal(await page.$eval('#couponCard', el => el.classList.contains('hidden')), false);
     await page.evaluate(() => window.release());
     await page.waitForFunction(() => document.getElementById('couponCard').classList.contains('hidden')); await settled();

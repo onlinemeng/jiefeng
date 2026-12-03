@@ -10,7 +10,7 @@ async function main() {
   const page = await browser.newPage(); const errors = [];
   const profilePhone = '136' + String(Date.now()).slice(-8);
   page.on('pageerror', error => errors.push(error.message));
-  driveDialogs(page, { defaultPromptText: '' }); // 确认框默认接受；输入框默认清空（= 不修改名称/颜色）
+  const { dialogs, setDialogPlan, clear: clearDialogs } = driveDialogs(page, { defaultPromptText: '' }); // 确认框默认接受；输入框默认清空（= 不修改名称/颜色）
   try {
     await page.setViewport({ width: 1440, height: 1000 });
     await page.goto(target.href, { waitUntil: 'networkidle0' });
@@ -177,12 +177,20 @@ async function main() {
       ['flow-row', ['面值 ¥50.00', '余额 ¥50.00', 'expired', ' · 2026-11-10'], ['f-amt', '', 'f-st failed', 'f-no']]
     ]);
     assert.deepEqual(await mqCalls(), [{ path: '/api/staff/marketing/stored-overview/fixture-user', search: '', method: 'GET', body: null }]);
-    // 发放：非法金额不发请求；成功后清空金额 / 备注并重查余额。
+    // 发放：非法金额不发请求；确认框开启期间防重入（取消后释放）；成功后清空金额 / 备注并重查余额。
     await page.type('#storedAmount', '0'); await page.click('#memberQueriesMount .btn-gold');
     assert.equal(await msg(), '请输入有效的储值金额');
     assert.deepEqual(await mqCalls(), []);
     await page.$eval('#storedAmount', el => el.select()); await page.type('#storedAmount', '50');
     await page.type('#storedNote', '门店活动登记');
+    clearDialogs(); await setDialogPlan([{ action: 'hold' }]);
+    await page.click('#memberQueriesMount .btn-gold');
+    await page.waitForSelector('#jfDialogRoot .jf-dialog');
+    await page.evaluate(() => { issueStored(); issueStored(); }); // 确认框开启期间连点不得排队第二个确认框
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('jfDialogRoot').hidden && !storedIssueBusy);
+    assert.deepEqual(dialogs, ['confirm: 确认为该会员发放 ¥50.00 储值卡？ → hold']);
+    assert.deepEqual(await mqCalls(), []);
     await page.click('#memberQueriesMount .btn-gold');
     await page.waitForFunction(() => document.querySelector('#storedResult')?.textContent.includes('有效储值卡 3 张'));
     assert.equal(await page.$eval('#storedResult .stored-balance', el => el.textContent), '余额 ¥250.00');
