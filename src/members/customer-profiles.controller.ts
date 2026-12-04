@@ -8,8 +8,8 @@ export class CustomerProfilesController {
   constructor(private readonly profiles: CustomerProfilesService, private readonly tags: CustomerTagsService) {}
 
   @Get()
-  search(@Query('q') q: string, @Query('tagId') tagId?: string, @Query('status') status?: string) {
-    return this.tags.searchProfiles(q, tagId, status);
+  search(@Query('q') q: string, @Query('tagId') tagId?: string, @Query('status') status?: string, @Query('segment') segment?: string) {
+    return this.tags.searchProfiles(q, tagId, status, segment);
   }
 
   @Post()

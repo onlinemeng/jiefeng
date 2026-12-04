@@ -129,35 +129,68 @@ export class CustomerTagsService {
     return [...this.memAssignments.values()].filter(a => a.customerProfileId === profileId).map(a => { const tag = this.memTags.get(a.tagId); return { ...a, tag: tag ? { ...tag, group: this.memGroups.get(tag.groupId) } : null }; });
   }
 
-  async searchProfiles(query: string, tagId?: string, status?: string) {
+  async searchProfiles(query: string, tagId?: string, status?: string, rawSegment?: string) {
     const q = String(query || '').trim();
     if (status && !['active', 'disabled'].includes(status)) throw new BadRequestException('档案状态无效');
-    if ((!tagId && !status && q.length < 2) || q.length > 80) throw new BadRequestException(tagId ? '查询内容不能超过80个字符' : '请输入 2–80 个字符');
+    const segment = String(rawSegment || '').trim() === 'all' ? '' : String(rawSegment || '').trim();
+    if (segment && !['stored', 'regular'].includes(segment)) throw new BadRequestException('用户分群无效');
+    if (q.length > 80) throw new BadRequestException('查询内容不能超过80个字符');
+    if (q.length === 1 && !tagId && !status && !segment) throw new BadRequestException('请输入 2–80 个字符');
     if (!this.prisma.enabled) {
       const result = await this.profiles.search(q, tagId, true);
       const profiles = result.profiles.map((profile: any) => ({
         ...profile,
+        balanceFen: Number(profile.balanceFen || 0),
+        orderCount: Number(profile.orderCount || 0),
+        identityType: Number(profile.balanceFen || 0) > 0 ? 'stored' : 'regular',
         tags: [...this.memAssignments.values()].filter(a => {
           const tag = this.memTags.get(a.tagId);
           const group = tag && this.memGroups.get(tag.groupId);
           return a.customerProfileId === profile.id && tag?.status === 'active' && group?.status === 'active' && (!tagId || a.tagId === tagId);
         }).map(a => ({ ...a, tag: this.memTags.get(a.tagId) })),
-      })).filter((profile: any) => (!tagId || profile.tags.length > 0) && (!status || profile.status === status));
+      })).filter((profile: any) => (!tagId || profile.tags.length > 0) && (!status || profile.status === status) && (!segment || profile.identityType === segment));
       return { profiles, total: profiles.length };
     }
     const normalized = q.replace(/[\s-]/g, '');
-    const profiles = await this.prisma.customerProfile.findMany({
-      where: {
-        status: { not: 'merged' },
-        AND: [
-          ...(q ? [{ OR: [{ phoneNormalized: { contains: normalized } }, { name: { contains: q } }, { memberNo: { contains: q } }] }] : []),
-          ...(tagId ? [{ tags: { some: { tagId, tag: { status: 'active', group: { status: 'active' } } } } }] : []),
-          ...(status ? [{ status }] : []),
-        ],
-      },
-      include: { tags: { where: { tag: { status: 'active' } }, include: { tag: { include: { group: true } } } } },
-      orderBy: { updatedAt: 'desc' }, take: 30,
+    const where: any = {
+      status: { not: 'merged' },
+      AND: [
+        ...(q ? [{ OR: [{ phoneNormalized: { contains: normalized } }, { name: { contains: q } }, { memberNo: { contains: q } }] }] : []),
+        ...(tagId ? [{ tags: { some: { tagId, tag: { status: 'active', group: { status: 'active' } } } } }] : []),
+        ...(status ? [{ status }] : []),
+        ...(segment === 'stored' ? [{ memberAccountLinks: { some: { identityType: 'customer_profile', status: 'active', account: { currentBalanceFen: { gt: 0 } } } } }] : []),
+        ...(segment === 'regular' ? [{ NOT: { memberAccountLinks: { some: { identityType: 'customer_profile', status: 'active', account: { currentBalanceFen: { gt: 0 } } } } } }] : []),
+      ],
+    };
+    const [totalCount, rawProfiles] = await Promise.all([
+      typeof this.prisma.customerProfile?.count === 'function' ? this.prisma.customerProfile.count({ where }) : Promise.resolve(0),
+      this.prisma.customerProfile.findMany({
+        where,
+        include: { tags: { where: { tag: { status: 'active' } }, include: { tag: { include: { group: true } } } } },
+        orderBy: { updatedAt: 'desc' }, take: 50,
+      }),
+    ]);
+    const ids = rawProfiles.map((p: any) => p.id);
+    const [links, orderCounts] = ids.length ? await Promise.all([
+      typeof this.prisma.memberAccountLink?.findMany === 'function'
+        ? this.prisma.memberAccountLink.findMany({ where: { customerProfileId: { in: ids }, identityType: 'customer_profile', status: 'active' }, include: { account: { select: { currentBalanceFen: true } } } })
+        : [],
+      typeof this.prisma.washOrder?.groupBy === 'function'
+        ? this.prisma.washOrder.groupBy({ by: ['customerProfileId'], where: { customerProfileId: { in: ids } }, _count: { _all: true } })
+        : [],
+    ]) : [[], []];
+    const balMap = new Map<string, number>((links || []).filter((l: any) => l.customerProfileId).map((l: any) => [l.customerProfileId, l.account?.currentBalanceFen || 0]));
+    const ordMap = new Map<string, number>((orderCounts || []).filter((o: any) => o.customerProfileId).map((o: any) => [o.customerProfileId, o._count?._all || 0]));
+    const profiles = rawProfiles.map((p: any) => {
+      const balanceFen = balMap.get(p.id) || 0;
+      const orderCount = ordMap.get(p.id) || 0;
+      return {
+        ...p,
+        balanceFen,
+        orderCount,
+        identityType: balanceFen > 0 ? 'stored' : 'regular',
+      };
     });
-    return { profiles, total: profiles.length };
+    return { profiles, total: totalCount || profiles.length };
   }
 }

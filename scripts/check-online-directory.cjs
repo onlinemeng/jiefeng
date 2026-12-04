@@ -94,6 +94,11 @@ async function main() {
   } }, { getLevels: () => levels.getLevels(), getCurrentLevels: async rows => { assert.deepEqual(rows.map(u => u.id), ['b']); boundedLevels = true; return new Map([['b', 1]]); } });
   assert.equal((await boundedDirectory.list({ page: '2', pageSize: '1' })).total, 100000);
   assert.ok(pageOnly && boundedLevels, 'unfiltered directory only calculates levels for the requested page');
-  console.log('PASS: online directory effective levels, full aggregates, pagination, strict Beijing dates, service-status filtering and bounded page-only level queries (isolated fixtures).');
+  await assert.rejects(() => directory.list({ segment: 'invalid_seg' }), /用户分群/);
+  const formalMembers = await directory.list({ segment: 'member', endAt: '2026-01-03' });
+  assert.ok(formalMembers.items.every(u => u.identityType === 'member' && (u.memberLevel >= 1 || u.status === 'member')));
+  const regularUsers = await directory.list({ segment: 'regular' });
+  assert.ok(regularUsers.items.every(u => u.identityType === 'regular' && u.memberLevel === 0 && u.status === 'non_member' && u.balanceFen === 0));
+  console.log('PASS: online directory effective levels, user segments (member/regular), full aggregates, pagination, strict Beijing dates, service-status filtering and bounded page-only level queries (isolated fixtures).');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

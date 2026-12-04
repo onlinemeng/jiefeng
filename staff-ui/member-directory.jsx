@@ -14,6 +14,13 @@ const LEDGER_TYPES = { opening: '期初余额', recharge: '充值', bonus: '奖�
 const LEVEL_OPTIONS = [['', '全部等级'], ['0', '普通会员'], ['1', '银卡'], ['2', '金卡'], ['3', '黑金']]
 const STATUS_OPTIONS = [['', '全部状态'], ['member', '服务有效'], ['non_member', '未开通 / 已过期']]
 const PAGE_SIZE_OPTIONS = [['10', '10 条'], ['20', '20 条'], ['50', '50 条']]
+const ONLINE_SEGMENTS = [
+  ['', '全部用户'],
+  ['member', '正式会员'],
+  ['stored', '储值用户'],
+  ['regular', '普通用户'],
+  ['active_30d', '近 30 天活跃'],
+]
 
 const formatTime = value => (typeof window.formatProfileTime === 'function' ? window.formatProfileTime(value) : String(value || '—'))
 const money = fen => (typeof window.balanceMoney === 'function' ? window.balanceMoney(fen) : '¥' + (Number(fen || 0) / 100).toFixed(2))
@@ -37,26 +44,52 @@ const searchMembers = (...args) => callLegacy('loadOnlineMembers', 'jf:member-di
 const loadLedger = (...args) => callLegacy('loadOnlineBalanceLedger', 'jf:member-ledger-search', ...args)
 const enterTo = run => event => { if (event.key === 'Enter') run(1) }
 
+function resolveOnlineIdentity(user) {
+  const type = user.identityType || ((Number(user.memberLevel || 0) >= 1 || user.status === 'member') ? 'member' : Number(user.balanceFen || 0) > 0 ? 'stored' : 'regular')
+  if (type === 'member') return { cls: 'member', text: `正式会员 · ${user.levelName || '会员'}` }
+  if (type === 'stored') return { cls: 'stored', text: '储值用户' }
+  return { cls: 'regular', text: '普通用户' }
+}
+
 function MemberRow({ user }) {
   const active = user.status === 'member'
+  const ident = resolveOnlineIdentity(user)
+  const balFen = Number(user.balanceFen || 0)
+  const ordCnt = Number(user.orderCount || 0)
   return <div className="customer-profile-row">
-    <div className="customer-profile-main"><b>{user.nickname || '未设置昵称'}</b><span>{user.id} · {user.phone || '未授权手机号'}</span><small>注册 {formatTime(user.createdAt)}</small></div>
-    <div>
-      <span className={clsx('member-profile-status', !active && 'disabled')}>{active ? '取送服务有效' : '取送未开通/已过期'}</span>
-      <div className="member-tag-list"><span className="member-tag">{user.levelName}</span><span className="member-tag">{Number(user.points || 0)} 积分</span></div>
+    <div className="customer-profile-main">
+      <b>{user.nickname || '未设置昵称'}</b>
+      <span>{user.id} · {user.phone || '未授权手机号'}</span>
+      <small>注册 {formatTime(user.createdAt)}{user.lastActiveAt && user.lastActiveAt !== user.createdAt ? ` · 最近活跃 ${formatTime(user.lastActiveAt)}` : ''}</small>
     </div>
-    <div><button type="button" className="mini-btn ok" onClick={() => callLegacy('loadOnlineMemberDetail', 'jf:member-detail-open', user.id)}>会员详情</button></div>
+    <div>
+      <div className="user-badge-row">
+        <span className={clsx('user-identity-badge', `is-${ident.cls}`)}>{ident.text}</span>
+        <span className={clsx('member-profile-status', !active && 'disabled')}>{active ? '取送服务有效' : '取送未开通/已过期'}</span>
+      </div>
+      <div className="member-tag-list">
+        <span className="member-tag">{user.levelName}</span>
+        <span className="member-tag">余额 {money(balFen)}</span>
+        <span className="member-tag">{Number(user.points || 0)} 积分</span>
+        {ordCnt > 0 ? <span className="member-tag">{ordCnt} 笔订单</span> : null}
+      </div>
+    </div>
+    <div className="ext-row">
+      <button type="button" className="mini-btn ok" onClick={() => callLegacy('loadOnlineMemberDetail', 'jf:member-detail-open', user.id)}>用户详情</button>
+      <button type="button" className="mini-btn" onClick={() => callLegacy('prefillOnlineUserOps', null, user.id)}>权益/储值</button>
+      <button type="button" className="mini-btn" onClick={() => callLegacy('openUserOrders', null, user.phone || user.id, 'miniprogram')}>查订单</button>
+    </div>
   </div>
 }
 
 function DirectoryResults({ view }) {
   const { phase, page, items = [] } = view
   return <>
-    {phase === 'loading' ? <div className="order-loading" role="status">正在查询线上会员…</div> : null}
+    {phase === 'loading' ? <div className="order-loading" role="status">正在查询线上用户…</div> : null}
     {phase === 'error' ? <div className="order-empty" role="alert">{view.message} <RetryButton onClick={() => searchMembers(page)} /></div> : null}
-    {phase === 'ready' && !items.length ? <div className="order-empty">没有找到符合条件的线上会员。</div> : null}
+    {phase === 'ready' && !items.length ? <div className="order-empty">没有找到符合条件的线上微信用户。</div> : null}
     {phase === 'ready' && items.length ? <>
-      <div className="coupon-meta">共 {view.total} 位 · 第 {page}/{Math.max(1, view.totalPages)} 页</div>
+      <div className="coupon-meta">共 {view.total} 位用户 · 第 {page}/{Math.max(1, view.totalPages)} 页</div>
       {items.map(user => <MemberRow key={user.id} user={user} />)}
       {view.totalPages > 1 ? <div className="online-ledger-pagination" aria-label="线上会员目录分页">
         <span>第 {page}/{view.totalPages} 页</span>
@@ -74,18 +107,18 @@ function DetailPanel({ detail }) {
   const user = data?.user
   const summary = data?.summary
   return <div id="onlineMemberDetail" className={clsx('member-detail-panel', !open && 'hidden')} aria-live="polite">
-    {phase === 'loading' ? <div className="order-loading" role="status">正在读取会员详情…</div> : null}
+    {phase === 'loading' ? <div className="order-loading" role="status">正在读取用户详情…</div> : null}
     {phase === 'error' ? <div className="order-empty" role="alert">{message} <RetryButton onClick={() => callLegacy('loadOnlineMemberDetail', 'jf:member-detail-retry', userId)} /></div> : null}
     {phase === 'ready' && data ? <>
       <div className="member-detail-head">
         <div>
-          <h3>{user.nickname || '未设置昵称'} · 线上会员详情</h3>
+          <h3>{user.nickname || '未设置昵称'} · 线上用户详情</h3>
           <p className="member-field-note">{user.id} · {user.phone || '未授权手机号'} · {user.levelName} · 注册 {formatTime(user.createdAt)}</p>
         </div>
-        <button type="button" className="member-close-button" aria-label="关闭会员详情" onClick={() => callLegacy('closeOnlineMemberDetail', 'jf:member-detail-close')}>×</button>
+        <button type="button" className="member-close-button" aria-label="关闭用户详情" onClick={() => callLegacy('closeOnlineMemberDetail', 'jf:member-detail-close')}>×</button>
       </div>
       <div className="member-detail-grid">
-        <div className="member-detail-item"><span>会员状态</span><b>{user.status === 'member' ? '取送服务有效' : '取送未开通 / 已过期'}</b></div>
+        <div className="member-detail-item"><span>取送权益状态</span><b>{user.status === 'member' ? '取送服务有效' : '取送未开通 / 已过期'}</b></div>
         <div className="member-detail-item"><span>有效期至</span><b>{user.freePickupUntil ? formatTime(user.freePickupUntil) : '—'}</b></div>
         <div className="member-detail-item"><span>统一余额</span><b>{money(summary.balanceFen)} · {summary.balanceStatus}</b></div>
         <div className="member-detail-item"><span>积分</span><b>{Number(summary.points || 0)} · {summary.pointsRecordCount} 条记录</b></div>
@@ -109,19 +142,29 @@ function DetailPanel({ detail }) {
 }
 
 function DirectoryCard({ view }) {
+  const activeSegment = view.segment || ''
   return <>
-    <div className="member-card-title"><div><span className="member-eyebrow">ONLINE DIRECTORY</span><h3>线上会员目录与详情</h3></div><span className="member-domain-label">仅 User</span></div>
+    <div className="member-card-title"><div><span className="member-eyebrow">ONLINE USER DIRECTORY</span><h3>线上全量微信用户目录与详情</h3></div><span className="member-domain-label">微信 User</span></div>
+    <div className="user-segment-bar" role="group" aria-label="线上用户分群">
+      {ONLINE_SEGMENTS.map(([seg, label]) => <button
+        key={seg || 'all'}
+        type="button"
+        data-online-segment={seg || 'all'}
+        className={clsx('user-segment-pill', activeSegment === seg && 'active')}
+        onClick={() => callLegacy('setOnlineMemberSegment', null, seg)}
+      >{label}</button>)}
+    </div>
     <div className="member-filter-bar">
-      <div className="member-filter-search"><label htmlFor="onlineMemberQuery">会员搜索</label><input id="onlineMemberQuery" maxLength={80} placeholder="用户 ID / 昵称 / 手机号" autoComplete="off" onKeyDown={enterTo(searchMembers)} /></div>
+      <div className="member-filter-search"><label htmlFor="onlineMemberQuery">用户搜索</label><input id="onlineMemberQuery" maxLength={80} placeholder="用户 ID / 昵称 / 手机号 / 订单号(JF)" autoComplete="off" onKeyDown={enterTo(searchMembers)} /></div>
       <div><label htmlFor="onlineMemberLevel">等级</label><select id="onlineMemberLevel"><Options list={LEVEL_OPTIONS} /></select></div>
       <div><label htmlFor="onlineMemberStatus">取送服务状态</label><select id="onlineMemberStatus"><Options list={STATUS_OPTIONS} /></select></div>
       <div><label htmlFor="onlineMemberStart">注册开始</label><input id="onlineMemberStart" type="date" /></div>
       <div><label htmlFor="onlineMemberEnd">注册结束</label><input id="onlineMemberEnd" type="date" /></div>
       <button type="button" className="btn-primary" onClick={() => searchMembers(1)}>查询</button>
     </div>
-    <p className="member-field-note">等级按有效门店设置、近12个月已支付消费及最高单次储值取高；取送服务状态按开通有效期筛选。注册日期和展示时间均为北京时间。</p>
+    <p className="member-field-note">默认展示全部小程序授权用户（含未开卡普通用户与正式会员）。等级按门店配置、近12个月消费及最高单次储值取高；展示时间均为北京时间。</p>
     <div id="onlineMemberDirectory" aria-live="polite">
-      {view.phase === 'idle' ? <div className="order-empty">输入条件查询线上会员。此处只显示微信 User，不混入线下档案。</div> : <DirectoryResults view={view} />}
+      {view.phase === 'idle' ? <div className="order-empty">输入条件查询线上用户。此处只显示微信 User，不混入线下档案。</div> : <DirectoryResults view={view} />}
     </div>
     <DetailPanel detail={view.detail} />
   </>

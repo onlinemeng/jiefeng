@@ -571,23 +571,23 @@
     <div id="extMount"></div>
   </div>
 
-  <!-- 页签：会员开通 / 续期 -->
+  <!-- 页签：用户中心（全量线上微信用户 + 线下门店档案 + 会员权益规则） -->
   <div class="tab-page hidden" id="tab-member">
-    <div class="page-head member-page-head"><div><h2>会员管理</h2><p>线上会员运营与线下会员档案分域管理，身份、资产与订单互不自动合并</p></div><span class="member-boundary-badge">双域独立管理</span></div>
-    <div id="memberWorkspaceTabsMount"><nav class="member-workspace-tabs" aria-label="会员工作区" role="tablist">
-      <button type="button" class="active" role="tab" aria-selected="true" data-member-tab="online" onclick="switchMemberWorkspace('online')"><b>线上会员</b><small>小程序身份 · 等级 · 积分 · 储值</small></button>
-      <button type="button" role="tab" aria-selected="false" data-member-tab="offline" onclick="switchMemberWorkspace('offline')"><b>线下会员</b><small>顾客档案 · 余额 · 服务标签</small></button>
-      <button type="button" role="tab" aria-selected="false" data-member-tab="rules" onclick="switchMemberWorkspace('rules')"><b>会员规则与标签</b><small>等级门槛 · 积分倍率 · 客群标签</small></button>
+    <div class="page-head member-page-head"><div><h2>用户中心</h2><p>全量线上微信用户与线下门店用户一站式查看、分群筛选；未开卡普通用户与正式会员同屏呈现，双端身份与资产严格隔离</p></div><span class="member-boundary-badge">双域独立管理</span></div>
+    <div id="memberWorkspaceTabsMount"><nav class="member-workspace-tabs" aria-label="用户工作区" role="tablist">
+      <button type="button" class="active" role="tab" aria-selected="true" data-member-tab="online" onclick="switchMemberWorkspace('online')"><b>线上微信用户</b><small>全量小程序用户 · 会员等级 · 储值积分</small></button>
+      <button type="button" role="tab" aria-selected="false" data-member-tab="offline" onclick="switchMemberWorkspace('offline')"><b>线下门店用户</b><small>全量建档客户 · 独立余额 · 服务标签</small></button>
+      <button type="button" role="tab" aria-selected="false" data-member-tab="rules" onclick="switchMemberWorkspace('rules')"><b>会员与积分规则</b><small>等级门槛 · 积分倍率 · 客群标签</small></button>
     </nav></div>
-    <section class="member-boundary-note"><strong>身份边界</strong><span>微信 User 与线下 CustomerProfile 分别管理。手机号相同不构成身份关联，不自动迁移余额、积分、等级或历史订单。</span></section>
+    <section class="member-boundary-note"><strong>身份边界</strong><span>微信 User 与线下 CustomerProfile 分别展示全部用户，手机号相同不构成自动关联，不自动合并余额、积分、等级或历史订单。</span></section>
     <div class="member-workspace" id="memberWorkspaceOnline">
-    <div class="member-domain-intro"><span class="member-domain-icon">线</span><div><h3>线上会员运营</h3><p>以已登录的小程序用户为准。可按用户 ID 或线上订单号定位，管理会员资格、积分及线上储值。</p></div><span class="member-state-tag">微信 User</span></div>
+    <div class="member-domain-intro"><span class="member-domain-icon">线</span><div><h3>线上微信用户（全量）</h3><p>展示全部已授权登录的小程序用户（含普通用户、储值用户与正式会员），支持快捷分群与权益发放。</p></div><span class="member-state-tag">微信 User</span></div>
     <div id="memberQueriesMount"></div>
     <div class="card" id="onlineMemberDirectoryCard"></div>
     <div class="card" id="onlineBalanceLedgerCard"></div>
     </div>
     <div class="member-workspace hidden" id="memberWorkspaceOffline">
-      <div class="member-domain-intro offline"><span class="member-domain-icon">店</span><div><h3>线下会员档案</h3><p>门店维护的顾客档案。用于线下代录订单、独立线下余额及客群服务，不代表已绑定微信。</p></div><span class="member-state-tag">CustomerProfile</span></div>
+      <div class="member-domain-intro offline"><span class="member-domain-icon">店</span><div><h3>线下门店用户（全量）</h3><p>展示全部到店建档客户（含普通建档客户与线下储值客户），用于线下代录订单、独立余额及客群服务。</p></div><span class="member-state-tag">CustomerProfile</span></div>
       <div class="card" id="customerProfilesCard">
       <div id="memberProfilesMount"></div>
       <div id="profileDetailPanel" class="member-detail-panel hidden" aria-live="polite"></div>
@@ -777,7 +777,11 @@ function switchTab(name) {
   if (name === 'team') loadTeam();
   if (name === 'stats') loadStats();
   if (name === 'finance') loadFinanceTab();
-  if (name === 'member') { loadPointsRule(); loadMemberLevels(); loadCustomerTags(); loadOnlineMembers(1); }
+  if (name === 'member') {
+    loadPointsRule(); loadMemberLevels(); loadCustomerTags(); loadOnlineMembers(1);
+    let ws = 'online'; try { ws = sessionStorage.getItem('jf_member_workspace') || 'online'; } catch (e) {}
+    if (ws === 'offline' && typeof profilesView !== 'undefined' && profilesView.phase === 'idle') searchCustomerProfiles();
+  }
   if (name === 'marketing') loadMemberDay();
 }
 function switchMemberWorkspace(name) {
@@ -787,6 +791,10 @@ function switchMemberWorkspace(name) {
   ['Online', 'Offline', 'Rules'].forEach(key => document.getElementById(`memberWorkspace${key}`).classList.toggle('hidden', key.toLowerCase() !== name));
   try { sessionStorage.setItem('jf_member_workspace', name); } catch (e) {}
   window.dispatchEvent(new CustomEvent('jf:member-workspace-change', { detail: { name } }));
+  const tabVisible = !document.getElementById('tab-member')?.classList.contains('hidden');
+  if (tabVisible && name === 'offline' && typeof profilesView !== 'undefined' && profilesView.phase === 'idle') {
+    searchCustomerProfiles();
+  }
 }
 /* ---------- 统一确认 / 输入对话框（替代原生 confirm / prompt） ---------- */
 /* 用法：if (!(await jfConfirm('确定删除？'))) return;  const v = await jfPrompt('请输入原因', { value: '默认值', placeholder: '选填' });
@@ -2331,7 +2339,7 @@ let customerTagGroups = [];
 let customerProfilesCache = new Map();
 let selectedCustomerProfileId = null;
 // 线下档案列表视图（React member-profiles 渲染 #memberProfilesMount）。phase: idle | loading | ready | error。
-let profilesView = { phase: 'idle', rows: null, total: 0, hint: '输入关键词或选择状态、标签后查询。每次最多显示 30 条，已合并档案不展示。', message: '', formOpen: false, saving: false, tagOptions: [], tagSeq: 0 };
+let profilesView = { phase: 'idle', rows: null, total: 0, segment: '', hint: '默认显示最近活跃的线下门店用户（最多 50 条），也可按姓名、手机号、状态或标签筛选。', message: '', formOpen: false, saving: false, tagOptions: [], tagSeq: 0 };
 function publishProfiles(patch = {}) { profilesView = { ...profilesView, ...patch }; window.dispatchEvent(new CustomEvent('jf:member-profiles', { detail: profilesView })); }
 // 线下档案详情面板视图（React 渲染 #profileDetailPanel 内部；面板本身的 hidden 仍由经典脚本切 class）。
 // addresses: { phase: idle|loading|ready|error, rows, message }；addressEditor: null | { key, addressId, existing }；seq 每次打开详情自增，React 据此 scrollIntoView。
@@ -2542,22 +2550,29 @@ async function editProfileTags(profileId, profileName) {
   catch (e) { toast(e.message || '保存标签失败', false); }
 }
 
+function setProfileSegment(seg) {
+  publishProfiles({ segment: seg || '' });
+  searchCustomerProfiles();
+}
+
 async function searchCustomerProfiles() {
-  const q = document.getElementById('profileSearch').value.trim();
-  const tagId = document.getElementById('profileTagFilter').value;
-  const status = document.getElementById('profileStatusFilter').value;
-  if ((!tagId && !status && q.length < 2) || q.length > 80) return toast(tagId ? '查询内容不能超过80字' : '请输入 2–80 个字符，或选择状态、标签后查询', false);
+  const q = document.getElementById('profileSearch')?.value.trim() || '';
+  const tagId = document.getElementById('profileTagFilter')?.value || '';
+  const status = document.getElementById('profileStatusFilter')?.value || '';
+  const segment = profilesView.segment || '';
+  if (q.length > 80) return toast('查询内容不能超过80字', false);
+  if (q.length === 1 && !tagId && !status && !segment) return toast('请输入至少 2 个字符，或留空查看全部用户', false);
   const seq = ++customerProfileSearchSeq;
   hideCustomerProfileDetails();
   publishProfiles({ phase: 'loading', rows: null, hint: '' });
   try {
-    const params = new URLSearchParams(); if (q) params.set('q', q); if (tagId) params.set('tagId', tagId); if (status) params.set('status', status);
+    const params = new URLSearchParams(); if (q) params.set('q', q); if (tagId) params.set('tagId', tagId); if (status) params.set('status', status); if (segment) params.set('segment', segment);
     const res = await fetch(`${API}/staff/customers?${params.toString()}`, { headers: headers() });
     const data = await res.json();
     if (!res.ok) throw new Error(Array.isArray(data.message) ? data.message[0] : (data.message || '查询失败'));
     if (seq !== customerProfileSearchSeq) return;
     customerProfilesCache = new Map(data.profiles.map(p => [p.id, p]));
-    publishProfiles({ phase: 'ready', rows: data.profiles, total: data.total, hint: `找到 ${data.total} 条线下档案${data.total >= 30 ? '，已显示最近更新的 30 条，可缩小查询范围' : ''}。点击“详情”查看完整信息与操作。` });
+    publishProfiles({ phase: 'ready', rows: data.profiles, total: data.total, hint: `共找到 ${data.total} 位线下门店用户${data.total > data.profiles.length ? `（已展示最近活跃的 ${data.profiles.length} 位）` : ''}。点击“详情”查看地址簿与资料，点击“查订单”联动查看历史订单。` });
   } catch (e) { if (seq === customerProfileSearchSeq) publishProfiles({ phase: 'error', rows: null, message: e.message || '查询失败，请重新查询' }); }
 }
 async function createCustomerProfile() {
@@ -2821,20 +2836,44 @@ function clearOnlineBalanceLedgerFilters() {
 /** 线上会员目录的视图状态，供 React（staff-ui/member-directory.jsx）渲染列表 / 分页 / 详情面板；挂载重发用。
  * 筛选条为非受控控件，值仍在 DOM（loadOnlineMembers 按 id 读取）。detail.open 单独记录面板显隐：
  * 关闭后仍在途的详情请求只更新内容、不重新展开面板（与原实现一致）。phase: idle | loading | ready | error。 */
-let onlineDirectoryView = { phase: 'idle', page: 1, items: [], total: 0, totalPages: 0, message: '', detail: { open: false, phase: 'idle', userId: '', message: '', data: null } };
+let onlineDirectoryView = { phase: 'idle', page: 1, segment: '', items: [], total: 0, totalPages: 0, message: '', detail: { open: false, phase: 'idle', userId: '', message: '', data: null } };
 function publishOnlineDirectory(patch = {}) {
   onlineDirectoryView = { ...onlineDirectoryView, ...patch };
   window.dispatchEvent(new CustomEvent('jf:member-directory', { detail: onlineDirectoryView }));
 }
+function setOnlineMemberSegment(seg) {
+  publishOnlineDirectory({ segment: seg || '' });
+  loadOnlineMembers(1);
+}
+function prefillOnlineUserOps(userId) {
+  if (!userId) return;
+  publishMemberQuery({ memberKey: userId, storedKey: userId, prUserKey: userId, flowKey: userId });
+  document.getElementById('memberQueriesMount')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  toast(`已填入用户 ID：${userId}`, true);
+}
+function openUserOrders(keyword, orderType = '') {
+  const kw = String(keyword || '').trim();
+  if (!kw) return toast('该用户暂无可用查询标识', false);
+  orderQueue.pagination.page = 1;
+  switchTab('order');
+  const orderInput = document.getElementById('orderNo');
+  const typeSelect = document.getElementById('orderTypeFilter');
+  if (orderInput) orderInput.value = kw;
+  if (typeSelect) typeSelect.value = orderType || '';
+  if (typeof setOrderTypeFilter === 'function') setOrderTypeFilter(orderType || '');
+  else loadOrderList(1);
+}
 let onlineMemberRequestSeq = 0;
 async function loadOnlineMembers(page = 1) {
   const params = new URLSearchParams({ page: String(page), pageSize: '20' });
-  const q = document.getElementById('onlineMemberQuery').value.trim();
-  const level = document.getElementById('onlineMemberLevel').value;
-  const status = document.getElementById('onlineMemberStatus').value;
-  const start = document.getElementById('onlineMemberStart').value;
-  const end = document.getElementById('onlineMemberEnd').value;
+  const q = document.getElementById('onlineMemberQuery')?.value.trim() || '';
+  const level = document.getElementById('onlineMemberLevel')?.value || '';
+  const status = document.getElementById('onlineMemberStatus')?.value || '';
+  const start = document.getElementById('onlineMemberStart')?.value || '';
+  const end = document.getElementById('onlineMemberEnd')?.value || '';
+  const segment = onlineDirectoryView.segment || '';
   if (q) params.set('q', q); if (level) params.set('level', level); if (status) params.set('status', status);
+  if (segment) params.set('segment', segment);
   if (start) params.set('startAt', start);
   if (end) params.set('endAt', end);
   const seq = ++onlineMemberRequestSeq;

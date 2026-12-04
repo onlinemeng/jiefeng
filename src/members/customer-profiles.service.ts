@@ -41,10 +41,10 @@ export class CustomerProfilesService {
           ],
         },
         include: { tags: { where: { tag: { status: 'active' } }, include: { tag: { include: { group: true } } } } },
-        orderBy: { updatedAt: 'desc' }, take: 30,
+        orderBy: { updatedAt: 'desc' }, take: 50,
       });
     } else {
-      profiles = [...this.mem.values()].filter(p => p.status !== 'merged' && (String(p.phoneNormalized).includes(normalized) || [p.name, p.memberNo].some(v => String(v || '').toLowerCase().includes(q.toLowerCase())))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 30);
+      profiles = [...this.mem.values()].filter(p => p.status !== 'merged' && (String(p.phoneNormalized).includes(normalized) || [p.name, p.memberNo].some(v => String(v || '').toLowerCase().includes(q.toLowerCase())))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 50);
     }
     return { profiles: profiles.map(p => this.present(p)), total: profiles.length };
   }

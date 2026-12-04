@@ -17,6 +17,9 @@ export class OnlineMemberDirectoryService {
     if (level !== null && (!Number.isInteger(level) || level < 0 || level > 3)) throw new BadRequestException('会员等级无效');
     const status = String(query.status || '');
     if (status && !['member', 'non_member'].includes(status)) throw new BadRequestException('会员状态无效');
+    const rawSegment = String(query.segment || '').trim();
+    const segment = rawSegment === 'all' ? '' : rawSegment;
+    if (segment && !['member', 'stored', 'regular', 'active_30d'].includes(segment)) throw new BadRequestException('用户分群无效');
     const parseRegistrationDate = (value: unknown, endOfDay: boolean) => {
       if (value === undefined || value === '') return null;
       if (typeof value !== 'string') throw new BadRequestException('注册时间格式无效');
@@ -36,32 +39,106 @@ export class OnlineMemberDirectoryService {
     if (startAt && endAt && startAt > endAt) throw new BadRequestException('开始时间不能晚于结束时间');
     if (!this.prisma.enabled) return { items: [], total: 0, page, pageSize, totalPages: 0 };
     const now = new Date();
+    const since30d = new Date(now.getTime() - 30 * 24 * 3600 * 1000);
+    const keywordOr: any[] = keyword
+      ? [
+          { id: keyword },
+          { nickname: { contains: keyword } },
+          { phone: { contains: keyword } },
+          ...(/^jf/i.test(keyword) ? [{ orders: { some: { orderNo: { contains: keyword } } } }] : []),
+        ]
+      : [];
     const where: any = {
       AND: [
-        ...(keyword ? [{ OR: [{ id: keyword }, { nickname: { contains: keyword } }, { phone: { contains: keyword } }] }] : []),
+        ...(keywordOr.length ? [{ OR: keywordOr }] : []),
         ...(startAt || endAt ? [{ createdAt: { ...(startAt ? { gte: startAt } : {}), ...(endAt ? { lte: endAt } : {}) } }] : []),
         ...(status === 'member' ? [{ freePickupUntil: { gt: now } }] : status === 'non_member' ? [{ OR: [{ freePickupUntil: null }, { freePickupUntil: { lte: now } }] }] : []),
+        ...(segment === 'stored' ? [{ OR: [{ memberAccountLinks: { some: { identityType: 'user', status: 'active', account: { currentBalanceFen: { gt: 0 } } } } }, { storedCards: { some: { status: 'active', balanceFen: { gt: 0 } } } }] }] : []),
+        ...(segment === 'active_30d' ? [{ OR: [{ updatedAt: { gte: since30d } }, { orders: { some: { createdAt: { gte: since30d } } } }, { storedRecharges: { some: { createdAt: { gte: since30d } } } }] }] : []),
       ],
     };
     const select = { id: true, nickname: true, avatarUrl: true, phone: true, memberLevel: true, freePickupUntil: true, points: true, createdAt: true };
     const rules = await this.levels.getLevels();
+    const resolveBalances = async (ids: string[]) => {
+      const map = new Map<string, number>();
+      if (!ids.length) return map;
+      const [links, cardSums] = await Promise.all([
+        typeof this.prisma.memberAccountLink?.findMany === 'function'
+          ? this.prisma.memberAccountLink.findMany({ where: { userId: { in: ids }, identityType: 'user', status: 'active' }, include: { account: { select: { currentBalanceFen: true } } } })
+          : [],
+        typeof this.prisma.storedCard?.groupBy === 'function'
+          ? this.prisma.storedCard.groupBy({ by: ['userId'], where: { userId: { in: ids }, status: 'active' }, _sum: { balanceFen: true } })
+          : [],
+      ]);
+      const linkedUsers = new Set<string>();
+      for (const l of links || []) {
+        if (l.userId) { linkedUsers.add(l.userId); map.set(l.userId, l.account?.currentBalanceFen || 0); }
+      }
+      for (const c of cardSums || []) {
+        if (c.userId && !linkedUsers.has(c.userId) && c._sum?.balanceFen) map.set(c.userId, c._sum.balanceFen);
+      }
+      return map;
+    };
     let total: number;
     let rows: any[];
     let effective: Map<string, number>;
-    if (level === null) {
+    let pageBalances: Map<string, number>;
+    if (level === null && segment !== 'member' && segment !== 'regular') {
       [total, rows] = await Promise.all([
         this.prisma.user.count({ where }),
         this.prisma.user.findMany({ where, select, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }),
       ]);
       effective = await this.levels.getCurrentLevels(rows, rules);
+      pageBalances = await resolveBalances(rows.map((u: any) => u.id));
     } else {
       const candidates = await this.prisma.user.findMany({ where, select: { id: true, memberLevel: true, freePickupUntil: true } });
       effective = await this.levels.getCurrentLevels(candidates, rules);
-      const matchedIds = candidates.filter(user => effective.get(user.id) === level).map(user => user.id);
+      const candidateBalances = segment === 'regular' ? await resolveBalances(candidates.map((u: any) => u.id)) : new Map<string, number>();
+      const matchedIds = candidates.filter((user: any) => {
+        const currentLevel = effective.get(user.id) || 0;
+        const pickupActive = Boolean(user.freePickupUntil && new Date(user.freePickupUntil) > now);
+        if (level !== null && currentLevel !== level) return false;
+        if (segment === 'member' && currentLevel < 1 && !pickupActive) return false;
+        if (segment === 'regular' && (currentLevel >= 1 || pickupActive || (candidateBalances.get(user.id) || 0) > 0)) return false;
+        return true;
+      }).map((user: any) => user.id);
       total = matchedIds.length;
       rows = total ? await this.prisma.user.findMany({ where: { id: { in: matchedIds } }, select, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }) : [];
+      pageBalances = segment === 'regular' ? candidateBalances : await resolveBalances(rows.map((u: any) => u.id));
     }
-    return { items: rows.map((user: any) => { const currentLevel = effective.get(user.id) || 0; return { ...user, memberLevel: currentLevel, levelName: rules[currentLevel]?.name || rules[0].name, status: user.freePickupUntil && new Date(user.freePickupUntil) > now ? 'member' : 'non_member' }; }), total, page, pageSize, totalPages: Math.ceil(total / pageSize) };
+    const rowIds = rows.map((u: any) => u.id);
+    const orderStats = rowIds.length && typeof this.prisma.washOrder?.groupBy === 'function'
+      ? await this.prisma.washOrder.groupBy({ by: ['userId'], where: { userId: { in: rowIds } }, _count: { _all: true }, _max: { createdAt: true } })
+      : [];
+    const orderMap = new Map<string, { count: number; lastAt: Date | string | null }>();
+    for (const o of orderStats || []) {
+      if (o.userId && (o._count?._all !== undefined || o._max?.createdAt !== undefined)) {
+        orderMap.set(o.userId, { count: o._count?._all || 0, lastAt: o._max?.createdAt || null });
+      }
+    }
+    return {
+      items: rows.map((user: any) => {
+        const currentLevel = effective.get(user.id) || 0;
+        const pickupActive = Boolean(user.freePickupUntil && new Date(user.freePickupUntil) > now);
+        const balanceFen = pageBalances.get(user.id) || 0;
+        const ord = orderMap.get(user.id);
+        const identityType = currentLevel >= 1 || pickupActive ? 'member' : balanceFen > 0 ? 'stored' : 'regular';
+        return {
+          ...user,
+          memberLevel: currentLevel,
+          levelName: rules[currentLevel]?.name || rules[0].name,
+          status: pickupActive ? 'member' : 'non_member',
+          identityType,
+          balanceFen,
+          orderCount: ord?.count || 0,
+          lastActiveAt: ord?.lastAt || user.createdAt,
+        };
+      }),
+      total,
+      page,
+      pageSize,
+      totalPages: Math.ceil(total / pageSize),
+    };
   }
 
   async detail(userId: string) {

@@ -16,8 +16,11 @@ async function main() {
     await page.goto(target.href, { waitUntil: 'networkidle0' });
     await page.type('#staffKey', 'offline-verification-only');
     await page.evaluate(() => saveKey());
+    assert.equal(await page.$eval('.tab-btn[data-tab="member"] span', el => el.textContent), '用户');
     await page.evaluate(() => switchTab('member'));
     await page.waitForFunction(() => Array.isArray(customerTagGroups) && memberLevels.length > 0);
+    assert.equal(await page.$eval('#tab-member .page-head h2', el => el.textContent), '用户中心');
+    assert.deepEqual(await page.$$eval('#memberWorkspaceTabsMount [role="tab"] b', nodes => nodes.map(n => n.textContent)), ['线上微信用户', '线下门店用户', '会员与积分规则']);
     assert.equal(await page.$eval('#memberWorkspaceOnline', el => el.classList.contains('hidden')), false);
     assert.equal(await page.$('#customerContactRequestsCard'), null);
     // React tabs must drive the existing business switcher and preserve keyboard/ARIA state.
@@ -28,6 +31,8 @@ async function main() {
     await page.waitForFunction(() => sessionStorage.getItem('jf_member_workspace') === 'offline');
     assert.equal(await page.$eval('#memberWorkspaceOffline', el => el.classList.contains('hidden')), false);
     assert.equal(await page.$eval('#memberWorkspaceTabsMount [data-member-tab="offline"]', el => el.getAttribute('aria-selected')), 'true');
+    // 切入线下门店用户工作区默认自动加载全部已建档用户（无需先手输 2 个字符）。
+    await page.waitForFunction(() => profilesView.phase === 'ready' && document.querySelectorAll('#customerProfileResults .customer-profile-row').length >= 2);
     await page.click('#memberWorkspaceTabsMount [data-member-tab="rules"]');
     assert.equal(await page.$eval('#memberWorkspaceRules', el => el.classList.contains('hidden')), false);
     assert.equal(await page.$eval('#memberWorkspaceTabsMount [data-member-tab="rules"]', el => el.getAttribute('aria-selected')), 'true');
@@ -108,6 +113,13 @@ async function main() {
     await page.evaluate(async () => { window.directoryErrorOnce = true; await loadOnlineMembers(1); });
     assert.ok((await page.$eval('#onlineMemberDirectory', el => el.textContent)).includes('专项模拟查询失败'));
     await page.click('#onlineMemberDirectory button'); await page.waitForFunction(() => document.querySelector('#onlineMemberDirectory')?.textContent.includes('<线上目录验收>'));
+    // 验证分群胶囊筛选（普通用户 segment=regular）与一键“权益/储值”回填。
+    await page.click('[data-online-segment="regular"]');
+    await page.waitForFunction(() => onlineDirectoryView.segment === 'regular' && onlineDirectoryView.phase === 'ready' && window.directoryQueries.some(u => u.includes('segment=regular')));
+    assert.ok((await page.$eval('#onlineMemberDirectory .user-identity-badge', el => el.textContent)).includes('正式会员'));
+    await page.evaluate(() => prefillOnlineUserOps('fixture-user'));
+    assert.equal(await page.$eval('#memberKey', el => el.value), 'fixture-user');
+    await page.evaluate(() => publishMemberQuery({ memberKey: '', storedKey: '', prUserKey: '', flowKey: '' }));
     await page.evaluate(() => { window.fetch = window.directoryRealFetch; });
     // 线上四个查询面板（React member-queries）用浏览器响应夹具验证受控输入、订单号解析、结果渲染、发放清空与失败态。
     assert.equal(await page.$eval('#memberQueriesMount', el => el.nextElementSibling?.id), 'onlineMemberDirectoryCard');

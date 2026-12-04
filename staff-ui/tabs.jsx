@@ -4,9 +4,9 @@ import { Button } from './button.jsx'
 import './styles.css'
 
 const workspaces = [
-  ['online', '线上会员', '小程序身份 · 等级 · 积分 · 储值'],
-  ['offline', '线下会员', '顾客档案 · 余额 · 服务标签'],
-  ['rules', '会员规则与标签', '等级门槛 · 积分倍率 · 客群标签'],
+  ['online', '线上微信用户', '全量小程序用户 · 会员等级 · 储值积分'],
+  ['offline', '线下门店用户', '全量建档客户 · 独立余额 · 服务标签'],
+  ['rules', '会员与积分规则', '等级门槛 · 积分倍率 · 客群标签'],
 ]
 
 function MemberWorkspaceTabs() {
@@ -38,7 +38,7 @@ function MemberWorkspaceTabs() {
     sync()
     return () => { window.removeEventListener('jf:member-workspace-change', sync); window.removeEventListener('jf:member-workspace-request', onRequest) }
   }, [])
-  return <nav className="jf-member-tabs" aria-label="会员工作区" role="tablist">
+  return <nav className="jf-member-tabs" aria-label="用户工作区" role="tablist">
     {workspaces.map(([id, title, description]) => <Button key={id} asChild variant="ghost" className="jf-member-tab" aria-selected={active === id}>
       <button type="button" role="tab" data-member-tab={id} className={active === id ? 'active' : ''} aria-selected={active === id} tabIndex={active === id ? 0 : -1} onKeyDown={event => {
         const index = workspaces.findIndex(([workspaceId]) => workspaceId === id)

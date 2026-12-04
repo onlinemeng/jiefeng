@@ -1,9 +1,9 @@
 import { c as d, R as a } from "./styles-BFnsTFwN.mjs";
 import { B as w } from "./button-DA1MhC1_.mjs";
 const r = [
-  ["online", "线上会员", "小程序身份 · 等级 · 积分 · 储值"],
-  ["offline", "线下会员", "顾客档案 · 余额 · 服务标签"],
-  ["rules", "会员规则与标签", "等级门槛 · 积分倍率 · 客群标签"]
+  ["online", "线上微信用户", "全量小程序用户 · 会员等级 · 储值积分"],
+  ["offline", "线下门店用户", "全量建档客户 · 独立余额 · 服务标签"],
+  ["rules", "会员与积分规则", "等级门槛 · 积分倍率 · 客群标签"]
 ];
 function f() {
   const b = (() => {
@@ -33,7 +33,7 @@ function f() {
     return window.addEventListener("jf:member-workspace-change", o), window.addEventListener("jf:member-workspace-request", e), document.querySelector("#memberWorkspaceTabsMount > nav.member-workspace-tabs")?.remove(), o(), () => {
       window.removeEventListener("jf:member-workspace-change", o), window.removeEventListener("jf:member-workspace-request", e);
     };
-  }, []), /* @__PURE__ */ a.createElement("nav", { className: "jf-member-tabs", "aria-label": "会员工作区", role: "tablist" }, r.map(([e, o, s]) => /* @__PURE__ */ a.createElement(w, { key: e, asChild: !0, variant: "ghost", className: "jf-member-tab", "aria-selected": m === e }, /* @__PURE__ */ a.createElement("button", { type: "button", role: "tab", "data-member-tab": e, className: m === e ? "active" : "", "aria-selected": m === e, tabIndex: m === e ? 0 : -1, onKeyDown: (t) => {
+  }, []), /* @__PURE__ */ a.createElement("nav", { className: "jf-member-tabs", "aria-label": "用户工作区", role: "tablist" }, r.map(([e, o, s]) => /* @__PURE__ */ a.createElement(w, { key: e, asChild: !0, variant: "ghost", className: "jf-member-tab", "aria-selected": m === e }, /* @__PURE__ */ a.createElement("button", { type: "button", role: "tab", "data-member-tab": e, className: m === e ? "active" : "", "aria-selected": m === e, tabIndex: m === e ? 0 : -1, onKeyDown: (t) => {
     const n = r.findIndex(([c]) => c === e), i = t.key === "ArrowRight" ? (n + 1) % r.length : t.key === "ArrowLeft" ? (n - 1 + r.length) % r.length : -1;
     if (i >= 0) {
       t.preventDefault();
