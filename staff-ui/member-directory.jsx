@@ -89,8 +89,13 @@ function DirectoryResults({ view }) {
     {phase === 'error' ? <div className="order-empty" role="alert">{view.message} <RetryButton onClick={() => searchMembers(page)} /></div> : null}
     {phase === 'ready' && !items.length ? <div className="order-empty">没有找到符合条件的线上微信用户。</div> : null}
     {phase === 'ready' && items.length ? <>
-      <div className="coupon-meta">共 {view.total} 位用户 · 第 {page}/{Math.max(1, view.totalPages)} 页</div>
-      {items.map(user => <MemberRow key={user.id} user={user} />)}
+      <div className="user-directory-meta">
+        <span className="coupon-meta">共 <b>{view.total}</b> 位微信用户 · 第 {page}/{Math.max(1, view.totalPages)} 页</span>
+      </div>
+      <div className="member-list-head" aria-hidden="true"><span>用户信息</span><span>身份、资产与权益</span><span>快捷操作</span></div>
+      <div className="user-rows-list">
+        {items.map(user => <MemberRow key={user.id} user={user} />)}
+      </div>
       {view.totalPages > 1 ? <div className="online-ledger-pagination" aria-label="线上会员目录分页">
         <span>第 {page}/{view.totalPages} 页</span>
         <div>

@@ -122,7 +122,8 @@ async function main() {
     await page.evaluate(() => publishMemberQuery({ memberKey: '', storedKey: '', prUserKey: '', flowKey: '' }));
     await page.evaluate(() => { window.fetch = window.directoryRealFetch; });
     // 线上四个查询面板（React member-queries）用浏览器响应夹具验证受控输入、订单号解析、结果渲染、发放清空与失败态。
-    assert.equal(await page.$eval('#memberQueriesMount', el => el.nextElementSibling?.id), 'onlineMemberDirectoryCard');
+    assert.equal(await page.$eval('#onlineMemberDirectoryCard', el => el.nextElementSibling?.id), 'memberQueriesMount');
+    assert.equal(await page.$eval('#memberQueriesMount', el => el.nextElementSibling?.id), 'onlineBalanceLedgerCard');
     assert.deepEqual(await page.$$eval('#memberQueriesMount > .member-two-column', rows => rows.map(row => [...row.children].map(card => card.id))), [['memberCard', ''], ['', '']]);
     assert.equal(await page.$eval('#memberDays', el => el.value), '90');
     assert.equal(await page.$eval('#memberResult', el => el.textContent), '');
@@ -429,6 +430,35 @@ async function main() {
       const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, view: innerWidth }));
       assert.ok(dimensions.scroll <= dimensions.view + 1, `Horizontal overflow at ${width}: ${JSON.stringify(dimensions)}`);
     }
+    // 生成用户中心桌面端与移动端真实渲染截图（线上全量用户视图 + 线下门店用户视图）以便肉眼视觉复检。
+    const fs = require('node:fs');
+    const outDir = path.join(path.resolve(__dirname, '..'), 'artifacts');
+    fs.mkdirSync(outDir, { recursive: true });
+    await page.setViewport({ width: 1440, height: 1100 });
+    await page.evaluate(() => {
+      document.activeElement?.blur();
+      switchMemberWorkspace('online');
+      publishOnlineDirectory({
+        phase: 'ready', page: 1, total: 3, totalPages: 1, segment: '',
+        items: [
+          { id: 'u_9f82a101', nickname: '林女士（望京悦城）', phone: '13810248899', memberLevel: 2, levelName: '金卡', status: 'member', identityType: 'member', balanceFen: 58000, points: 640, orderCount: 12, createdAt: '2026-10-12T03:20:00Z', lastActiveAt: '2026-12-03T09:15:00Z' },
+          { id: 'u_6c41b208', nickname: '陈先生', phone: '13911086621', memberLevel: 0, levelName: '普通会员', status: 'non_member', identityType: 'stored', balanceFen: 20000, points: 85, orderCount: 3, createdAt: '2026-11-05T06:40:00Z', lastActiveAt: '2026-12-01T11:30:00Z' },
+          { id: 'u_3a19d044', nickname: '微信用户_7712', phone: null, memberLevel: 0, levelName: '普通会员', status: 'non_member', identityType: 'regular', balanceFen: 0, points: 0, orderCount: 0, createdAt: '2026-12-04T02:10:00Z', lastActiveAt: '2026-12-04T02:10:00Z' },
+        ],
+      });
+    });
+    await new Promise(r => setTimeout(r, 260));
+    await (await page.$('#tab-member')).screenshot({ path: path.join(outDir, 'user-online-1440.png') });
+    await page.setViewport({ width: 390, height: 1000 });
+    await new Promise(r => setTimeout(r, 150));
+    const mobOnline = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, view: innerWidth }));
+    assert.ok(mobOnline.scroll <= mobOnline.view + 1, `Online user 390px overflow: ${JSON.stringify(mobOnline)}`);
+    await (await page.$('#tab-member')).screenshot({ path: path.join(outDir, 'user-online-390.png') });
+    await page.setViewport({ width: 1440, height: 1000 });
+    await page.evaluate(() => switchMemberWorkspace('offline'));
+    await page.waitForFunction(() => profilesView.phase === 'ready');
+    await new Promise(r => setTimeout(r, 260));
+    await (await page.$('#tab-member')).screenshot({ path: path.join(outDir, 'user-offline-1440.png') });
     assert.deepEqual(errors, []);
     console.log('PASS: member workspaces, profile create/detail/edit, address form validation/create/edit/default/delete, online directory fixture filtering/pagination/detail/escaping/retry, online query panels (membership grant, stored balance/issue, points records, recharge flows, empty/failure states, controlled inputs), rules workspace fixture (level config editing/saving/load failure, points rule validation/saving/load failure, customer tag groups create/toggle/edit/load failure and filter sync), status filter, offline balance, rules, 1440px/390px responsive layout and no contact-request UI.');
   } finally { await browser.close(); }

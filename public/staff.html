@@ -582,8 +582,8 @@
     <section class="member-boundary-note"><strong>身份边界</strong><span>微信 User 与线下 CustomerProfile 分别展示全部用户，手机号相同不构成自动关联，不自动合并余额、积分、等级或历史订单。</span></section>
     <div class="member-workspace" id="memberWorkspaceOnline">
     <div class="member-domain-intro"><span class="member-domain-icon">线</span><div><h3>线上微信用户（全量）</h3><p>展示全部已授权登录的小程序用户（含普通用户、储值用户与正式会员），支持快捷分群与权益发放。</p></div><span class="member-state-tag">微信 User</span></div>
-    <div id="memberQueriesMount"></div>
     <div class="card" id="onlineMemberDirectoryCard"></div>
+    <div id="memberQueriesMount"></div>
     <div class="card" id="onlineBalanceLedgerCard"></div>
     </div>
     <div class="member-workspace hidden" id="memberWorkspaceOffline">
@@ -2848,7 +2848,14 @@ function setOnlineMemberSegment(seg) {
 function prefillOnlineUserOps(userId) {
   if (!userId) return;
   publishMemberQuery({ memberKey: userId, storedKey: userId, prUserKey: userId, flowKey: userId });
-  document.getElementById('memberQueriesMount')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const mount = document.getElementById('memberQueriesMount');
+  if (mount) {
+    mount.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    mount.classList.remove('jf-ops-flash');
+    void mount.offsetWidth;
+    mount.classList.add('jf-ops-flash');
+    setTimeout(() => mount.classList.remove('jf-ops-flash'), 1200);
+  }
   toast(`已填入用户 ID：${userId}`, true);
 }
 function openUserOrders(keyword, orderType = '') {

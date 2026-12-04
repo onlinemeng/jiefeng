@@ -25,7 +25,7 @@ function L({ view: t }) {
   if (t.phase === "error") return t.message || "查询失败，请重新查询";
   if (t.phase !== "ready") return null;
   const l = t.rows || [];
-  return l.length ? l.map((a) => /* @__PURE__ */ e.createElement(w, { key: a.id, profile: a })) : /* @__PURE__ */ e.createElement("div", { className: "order-empty" }, "没有找到符合条件的线下用户档案。", /* @__PURE__ */ e.createElement("br", null), "可调整筛选条件，或确认手机号后新建档案。");
+  return l.length ? /* @__PURE__ */ e.createElement("div", { className: "user-rows-list" }, l.map((a) => /* @__PURE__ */ e.createElement(w, { key: a.id, profile: a }))) : /* @__PURE__ */ e.createElement("div", { className: "order-empty" }, "没有找到符合条件的线下用户档案。", /* @__PURE__ */ e.createElement("br", null), "可调整筛选条件，或确认手机号后新建档案。");
 }
 function D({ view: t }) {
   const { formOpen: l, saving: a, tagOptions: s = [], segment: m = "" } = t;

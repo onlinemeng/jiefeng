@@ -71,7 +71,7 @@ function Results({ view }) {
   if (view.phase !== 'ready') return null
   const rows = view.rows || []
   if (!rows.length) return <div className="order-empty">没有找到符合条件的线下用户档案。<br />可调整筛选条件，或确认手机号后新建档案。</div>
-  return rows.map(profile => <ProfileRow key={profile.id} profile={profile} />)
+  return <div className="user-rows-list">{rows.map(profile => <ProfileRow key={profile.id} profile={profile} />)}</div>
 }
 
 function ProfilesCard({ view }) {
