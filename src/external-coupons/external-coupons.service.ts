@@ -84,6 +84,11 @@ export class ExternalCouponsService {
     return this.toDto(row);
   }
 
+  /** 仅供财务服务在无数据库内存模式下统计外部券核销情况。 */
+  listForFinance() {
+    return [...this.mem.values()].map((r) => ({ ...r }));
+  }
+
   /**
    * 核销结果登记：result = verified / rejected。
    * verified 可关联洗护订单；重复登记同一结果幂等返回当前态。

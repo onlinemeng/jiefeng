@@ -489,6 +489,14 @@ export class CouponsService {
     return `JF-Q-${randomBytes(4).toString('hex').toUpperCase()}`;
   }
 
+  /** 仅供财务聚合服务在无数据库内存模式下读取券资产快照。 */
+  listForFinance() {
+    return [...this.mem.values()].map((c) => ({
+      ...c,
+      snapshotJson: c.snapshotJson || c.snapshot || {},
+    }));
+  }
+
   private toDto(c: any, snap: any) {
     return {
       id: c.id,

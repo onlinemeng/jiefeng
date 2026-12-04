@@ -9,6 +9,7 @@ const i = [
   ["content", "装修", /* @__PURE__ */ e.createElement(e.Fragment, null, /* @__PURE__ */ e.createElement("path", { d: "M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z" }), /* @__PURE__ */ e.createElement("path", { d: "M4 5.5v15M8 7h8m-8 4h8" }))],
   ["team", "店员", /* @__PURE__ */ e.createElement(e.Fragment, null, /* @__PURE__ */ e.createElement("circle", { cx: "9", cy: "8", r: "3" }), /* @__PURE__ */ e.createElement("path", { d: "M3.5 20v-1.5A5.5 5.5 0 0 1 9 13h1a5.5 5.5 0 0 1 5.5 5.5V20zM16 5.5a3 3 0 0 1 0 5.8m2.5 2.1A4 4 0 0 1 22 17v2" }))],
   ["stats", "数据", /* @__PURE__ */ e.createElement(e.Fragment, null, /* @__PURE__ */ e.createElement("path", { d: "M4 20V11m5 9V5m5 15v-7m5 7V8" }))],
+  ["finance", "财务", /* @__PURE__ */ e.createElement(e.Fragment, null, /* @__PURE__ */ e.createElement("rect", { x: "3", y: "5", width: "18", height: "14", rx: "2" }), /* @__PURE__ */ e.createElement("path", { d: "M16 12h.01M3 9.5h18M7 14.5h5" }))],
   ["marketing", "营销", /* @__PURE__ */ e.createElement(e.Fragment, null, /* @__PURE__ */ e.createElement("path", { d: "M4 15V9l12-4v14zM16 9h3a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-3M7 16l1.5 5h3L10 15" }))]
 ];
 function E() {

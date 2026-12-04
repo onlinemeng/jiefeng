@@ -655,6 +655,12 @@
     </div>
   </div>
 
+  <!-- 页签：财务中心 -->
+  <div class="tab-page hidden" id="tab-finance">
+    <div class="page-head"><h2>财务中心</h2><p>资金实收与耗卡双口径核算 · 渠道扎帐 · 全渠道流水导出 · 预收负债对账</p></div>
+    <div id="financeMount"></div>
+  </div>
+
   <!-- 页签：会员营销工具 -->
   <div class="tab-page hidden" id="tab-marketing">
     <div class="page-head"><h2>营销工具</h2><p>会员日规则 · 发放优惠券 · 推荐有礼（储值在「会员」页管理）</p></div>
@@ -685,6 +691,7 @@
 <script type="module" src="staff-components/member-profiles.js"></script>
 <script type="module" src="staff-components/member-balance.js"></script>
 <script type="module" src="staff-components/stats-report.js"></script>
+<script type="module" src="staff-components/finance.js"></script>
 <script type="module" src="staff-components/order-detail.js"></script>
 <script type="module" src="staff-components/garment-list.js"></script>
 <script type="module" src="staff-components/garment-form.js"></script>
@@ -769,6 +776,7 @@ function switchTab(name) {
   if (name === 'catalog') loadCatalog();
   if (name === 'team') loadTeam();
   if (name === 'stats') loadStats();
+  if (name === 'finance') loadFinanceTab();
   if (name === 'member') { loadPointsRule(); loadMemberLevels(); loadCustomerTags(); loadOnlineMembers(1); }
   if (name === 'marketing') loadMemberDay();
 }
@@ -3354,6 +3362,265 @@ async function toggleStaff(id, status, name) {
     loadTeam();
   } catch (e) {
     toast('网络异常', false);
+  }
+}
+
+/* ---------- 财务中心（#tab-finance，React 呈现 staff-ui/finance.jsx） ---------- */
+function bjTodayStr(offsetDays = 0) {
+  const now = new Date(Date.now() + offsetDays * 86400000);
+  const parts = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
+  const v = Object.fromEntries(parts.map(p => [p.type, p.value]));
+  return `${v.year}-${v.month}-${v.day}`;
+}
+
+let financeView = {
+  subTab: 'overview',
+  preset: 'today',
+  startAt: bjTodayStr(0),
+  endAt: bjTodayStr(0),
+  pinRequired: false,
+  unlocked: true,
+  pinChecking: false,
+  pinError: '',
+  overviewPhase: 'idle',
+  overviewError: '',
+  overview: null,
+  ledgerCategory: '',
+  ledgerDirection: '',
+  ledgerChannel: '',
+  ledgerQuery: '',
+  ledgerPage: 1,
+  ledgerPhase: 'idle',
+  ledgerError: '',
+  ledger: null,
+  exportBusy: false,
+  liabilitiesPhase: 'idle',
+  liabilitiesError: '',
+  liabilities: null,
+  reconcileBusy: false,
+  reconcileDiffs: [],
+};
+
+function publishFinance(patch = {}) {
+  financeView = { ...financeView, ...patch };
+  window.dispatchEvent(new CustomEvent('jf:finance', { detail: financeView }));
+}
+
+function financeHeaders() {
+  let pin = '';
+  try { pin = sessionStorage.getItem('jf_finance_pin') || ''; } catch (e) {}
+  return pin ? { ...headers(), 'x-finance-pin': pin } : headers();
+}
+
+async function loadFinanceTab() {
+  try {
+    const res = await fetch(`${API}/staff/finance/access`, { headers: financeHeaders() });
+    const data = await res.json();
+    if (!res.ok) return toast(data.message || '财务权限检查失败', false);
+    publishFinance({ pinRequired: !!data.pinRequired, unlocked: !!data.unlocked, pinError: '' });
+    if (!data.unlocked) return;
+    refreshActiveFinanceSubTab();
+  } catch (e) {
+    toast('网络异常', false);
+  }
+}
+
+async function unlockFinancePin(rawPin) {
+  const pin = String(rawPin || '').trim();
+  if (!pin) { publishFinance({ pinError: '请输入财务查看口令' }); return; }
+  publishFinance({ pinChecking: true, pinError: '' });
+  try {
+    const res = await fetch(`${API}/staff/finance/access`, { headers: { ...headers(), 'x-finance-pin': pin } });
+    const data = await res.json();
+    if (!res.ok || !data.unlocked) {
+      publishFinance({ pinChecking: false, pinError: '财务口令不正确，请重试' });
+      return;
+    }
+    try { sessionStorage.setItem('jf_finance_pin', pin); } catch (e) {}
+    publishFinance({ pinChecking: false, unlocked: true, pinError: '' });
+    toast('财务中心已解锁', true);
+    refreshActiveFinanceSubTab();
+  } catch (e) {
+    publishFinance({ pinChecking: false, pinError: '网络异常，请稍后重试' });
+  }
+}
+
+function lockFinancePin() {
+  try { sessionStorage.removeItem('jf_finance_pin'); } catch (e) {}
+  publishFinance({ unlocked: false, overview: null, ledger: null, liabilities: null, pinError: '' });
+  toast('财务中心已锁定', true);
+}
+
+function refreshActiveFinanceSubTab() {
+  if (financeView.subTab === 'overview') loadFinanceOverview();
+  else if (financeView.subTab === 'ledger') loadFinanceLedger(financeView.ledgerPage || 1);
+  else if (financeView.subTab === 'liabilities') loadFinanceLiabilities();
+}
+
+function switchFinanceSubTab(subTab) {
+  if (!['overview', 'ledger', 'liabilities'].includes(subTab)) return;
+  publishFinance({ subTab });
+  if (subTab === 'overview') loadFinanceOverview();
+  else if (subTab === 'ledger') loadFinanceLedger(1);
+  else if (subTab === 'liabilities') loadFinanceLiabilities();
+}
+
+function setFinancePreset(preset) {
+  const today = bjTodayStr(0);
+  let startAt = today;
+  let endAt = today;
+  if (preset === 'yesterday') {
+    startAt = bjTodayStr(-1);
+    endAt = startAt;
+  } else if (preset === '7d') {
+    startAt = bjTodayStr(-6);
+  } else if (preset === 'month') {
+    startAt = `${today.slice(0, 8)}01`;
+  }
+  publishFinance({ preset, startAt, endAt, ledgerPage: 1 });
+  refreshActiveFinanceSubTab();
+}
+
+function setFinanceDate(field, value) {
+  if (!value) return;
+  const patch = { preset: 'custom', [field]: value, ledgerPage: 1 };
+  if (field === 'startAt' && value > financeView.endAt) patch.endAt = value;
+  if (field === 'endAt' && value < financeView.startAt) patch.startAt = value;
+  publishFinance(patch);
+  refreshActiveFinanceSubTab();
+}
+
+let financeOverviewSeq = 0;
+async function loadFinanceOverview() {
+  const seq = ++financeOverviewSeq;
+  publishFinance({ overviewPhase: 'loading', overviewError: '' });
+  try {
+    const qs = new URLSearchParams({ startAt: financeView.startAt, endAt: financeView.endAt });
+    const res = await fetch(`${API}/staff/finance/overview?${qs}`, { headers: financeHeaders() });
+    const data = await res.json();
+    if (seq !== financeOverviewSeq) return;
+    if (res.status === 403 && financeView.pinRequired) {
+      publishFinance({ unlocked: false, overviewPhase: 'idle', pinError: data.message || '请重新验证财务口令' });
+      return;
+    }
+    if (!res.ok) throw new Error(Array.isArray(data.message) ? data.message[0] : (data.message || '加载财务总览失败'));
+    publishFinance({ overviewPhase: 'ready', overview: data, overviewError: '' });
+  } catch (e) {
+    if (seq === financeOverviewSeq) publishFinance({ overviewPhase: 'error', overviewError: e.message || '加载失败' });
+  }
+}
+
+function setFinanceLedgerFilter(field, value) {
+  publishFinance({ [field]: value, ledgerPage: 1 });
+  loadFinanceLedger(1);
+}
+
+function setFinanceLedgerQuery(value) {
+  publishFinance({ ledgerQuery: value });
+}
+
+let financeLedgerSeq = 0;
+async function loadFinanceLedger(page = 1) {
+  const seq = ++financeLedgerSeq;
+  publishFinance({ ledgerPage: page, ledgerPhase: 'loading', ledgerError: '' });
+  try {
+    const qs = new URLSearchParams({
+      startAt: financeView.startAt,
+      endAt: financeView.endAt,
+      page: String(page),
+      pageSize: '20',
+    });
+    if (financeView.ledgerCategory) qs.set('category', financeView.ledgerCategory);
+    if (financeView.ledgerDirection) qs.set('direction', financeView.ledgerDirection);
+    if (financeView.ledgerChannel) qs.set('channel', financeView.ledgerChannel);
+    if (financeView.ledgerQuery.trim()) qs.set('q', financeView.ledgerQuery.trim());
+    const res = await fetch(`${API}/staff/finance/ledger?${qs}`, { headers: financeHeaders() });
+    const data = await res.json();
+    if (seq !== financeLedgerSeq) return;
+    if (res.status === 403 && financeView.pinRequired) {
+      publishFinance({ unlocked: false, ledgerPhase: 'idle', pinError: data.message || '请重新验证财务口令' });
+      return;
+    }
+    if (!res.ok) throw new Error(Array.isArray(data.message) ? data.message[0] : (data.message || '加载资金流水失败'));
+    publishFinance({ ledgerPhase: 'ready', ledger: data, ledgerError: '' });
+  } catch (e) {
+    if (seq === financeLedgerSeq) publishFinance({ ledgerPhase: 'error', ledgerError: e.message || '加载失败' });
+  }
+}
+
+async function exportFinanceCsv() {
+  if (financeView.exportBusy) return;
+  publishFinance({ exportBusy: true });
+  try {
+    const qs = new URLSearchParams({ startAt: financeView.startAt, endAt: financeView.endAt });
+    if (financeView.ledgerCategory) qs.set('category', financeView.ledgerCategory);
+    if (financeView.ledgerDirection) qs.set('direction', financeView.ledgerDirection);
+    if (financeView.ledgerChannel) qs.set('channel', financeView.ledgerChannel);
+    if (financeView.ledgerQuery.trim()) qs.set('q', financeView.ledgerQuery.trim());
+    const res = await fetch(`${API}/staff/finance/ledger/export?${qs}`, { headers: financeHeaders() });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.message || '导出失败');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `洁丰财务流水_${financeView.startAt}_${financeView.endAt}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast('财务流水 CSV 已导出', true);
+  } catch (e) {
+    toast(e.message || '导出失败', false);
+  } finally {
+    publishFinance({ exportBusy: false });
+  }
+}
+
+async function openFinanceOrder(orderId) {
+  if (!orderId) return;
+  orderQueue.pagination.page = 1;
+  switchTab('order');
+  await loadOrder(orderId);
+}
+
+let financeLiabSeq = 0;
+async function loadFinanceLiabilities() {
+  const seq = ++financeLiabSeq;
+  publishFinance({ liabilitiesPhase: 'loading', liabilitiesError: '' });
+  try {
+    const res = await fetch(`${API}/staff/finance/liabilities`, { headers: financeHeaders() });
+    const data = await res.json();
+    if (seq !== financeLiabSeq) return;
+    if (!res.ok) throw new Error(data.message || '加载预收负债池失败');
+    publishFinance({ liabilitiesPhase: 'ready', liabilities: data, liabilitiesError: '' });
+  } catch (e) {
+    if (seq === financeLiabSeq) publishFinance({ liabilitiesPhase: 'error', liabilitiesError: e.message || '加载失败' });
+  }
+}
+
+async function reconcileFinance() {
+  if (financeView.reconcileBusy) return;
+  publishFinance({ reconcileBusy: true }); // 对话框异步：先置 busy 防连点
+  if (!await jfConfirm('确认立即执行全店会员余额账本一致性核验？')) {
+    publishFinance({ reconcileBusy: false });
+    return;
+  }
+  try {
+    const res = await fetch(`${API}/staff/finance/reconcile`, { method: 'POST', headers: financeHeaders() });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || '对账执行失败');
+    publishFinance({
+      reconcileDiffs: data.differences || [],
+      liabilities: financeView.liabilities ? { ...financeView.liabilities, lastReconciliation: data.run } : financeView.liabilities,
+    });
+    toast(data.run.differenceCount ? `核验完成：发现 ${data.run.differenceCount} 处差异` : '核验完成：全店账实相符', !data.run.differenceCount);
+  } catch (e) {
+    toast(e.message || '对账执行失败', false);
+  } finally {
+    publishFinance({ reconcileBusy: false });
   }
 }
 

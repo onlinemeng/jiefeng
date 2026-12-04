@@ -54,7 +54,7 @@ async function main() {
     // 布局回归：页签容器必须由解析器留在 main 内。曾有 </section> 误写成 </div>，使商品/外部券/会员/装修/店员/数据/营销被顶出 main、
     // 落到满高 .layout 下方（切页签时整屏空白），且密钥锁定态也藏不住它们。
     const layoutPages = () => page.evaluate(() => [...document.querySelectorAll('.tab-page')].map(p => ({ id: p.id, inMain: !!p.closest('#workspace'), hidden: p.classList.contains('hidden'), top: Math.round(p.getBoundingClientRect().top) })));
-    const expectPages = ['tab-redeem', 'tab-order', 'tab-catalog', 'tab-ext', 'tab-member', 'tab-content', 'tab-team', 'tab-stats', 'tab-marketing'];
+    const expectPages = ['tab-redeem', 'tab-order', 'tab-catalog', 'tab-ext', 'tab-member', 'tab-content', 'tab-team', 'tab-stats', 'tab-finance', 'tab-marketing'];
     let pages = await layoutPages();
     assert.deepEqual(pages.map(p => p.id), expectPages);
     assert.ok(pages.every(p => p.inMain), 'every .tab-page must be parsed inside #workspace: ' + JSON.stringify(pages));

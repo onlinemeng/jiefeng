@@ -14,6 +14,7 @@ import { GarmentsModule } from './garments/garments.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { StaffModule } from './staff/staff.module';
 import { StatsModule } from './stats/stats.module';
+import { FinanceModule } from './finance/finance.module';
 import { MarketingModule } from './marketing/marketing.module';
 import { MemberLevelsModule } from './member-levels/member-levels.module';
 
@@ -23,6 +24,7 @@ import { MemberLevelsModule } from './member-levels/member-levels.module';
     AuthModule,
     StaffModule,
     StatsModule,
+    FinanceModule,
     MarketingModule,
     MemberLevelsModule,
     CatalogModule,

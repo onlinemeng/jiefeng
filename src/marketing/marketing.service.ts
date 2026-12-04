@@ -329,6 +329,16 @@ export class MarketingService {
     }));
   }
 
+  /** 仅供财务聚合服务在无数据库内存模式下读取账户、账本与充值快照。 */
+  listForFinance() {
+    return {
+      accounts: [...this.memAccounts.values()].map((a) => ({ ...a })),
+      ledger: [...this.memLedger.values()].map((l) => ({ ...l })),
+      recharges: [...this.memRecharges.values()].map((r) => ({ ...r })),
+      cards: [...this.memStoredCards.values()].map((c) => ({ ...c })),
+    };
+  }
+
   /* ---------- 储值单（充值流水） ---------- */
 
   /** 按规则核算赠送金额；自定义金额（非档位）无赠送 */

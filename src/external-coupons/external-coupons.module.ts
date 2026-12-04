@@ -7,5 +7,6 @@ import { AuthModule } from '../auth/auth.module';
   imports: [AuthModule], // 复用其导出的 PrismaService
   controllers: [StaffExternalCouponsController],
   providers: [ExternalCouponsService],
+  exports: [ExternalCouponsService],
 })
 export class ExternalCouponsModule {}

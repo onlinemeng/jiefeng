@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const { localOnly } = require('./lib/tab-diag.cjs');
 
-const TABS = ['redeem', 'marketing', 'team', 'ext', 'content', 'catalog'];
+const TABS = ['redeem', 'marketing', 'team', 'ext', 'content', 'catalog', 'finance'];
 
 async function main() {
   const target = localOnly(process.argv[2] ? new URL(process.argv[2]) : null);

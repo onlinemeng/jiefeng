@@ -32,6 +32,13 @@ export class StaffGuard implements CanActivate {
       if (keyOk) return true;
       throw new ForbiddenException('店员管理需要门店密钥');
     }
+    if (path.startsWith('/api/staff/finance')) {
+      if (keyOk) {
+        req.staffActor = 'key';
+        return true;
+      }
+      throw new ForbiddenException('财务板块仅限门店工作台密钥访问');
+    }
     if (keyOk) {
       req.staffActor = 'key';
       return true;

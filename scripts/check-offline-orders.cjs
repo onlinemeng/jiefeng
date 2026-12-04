@@ -271,6 +271,48 @@ async function main() {
     const stats = app.get(StatsService);
     assert.equal(stats.dateKey('2026-11-23T16:00:00.000Z'), '2026-11-24');
     assert.equal(stats.dateKey('2026-11-23T15:59:59.999Z'), '2026-11-23');
+    // 财务中心（/staff/finance/*）：仅允许门店密钥 x-staff-key，拒绝未登录、顾客及活跃小程序店员 Bearer token。
+    for (const [fUrl, fMethod] of [['/staff/finance/access', 'GET'], ['/staff/finance/overview', 'GET'], ['/staff/finance/ledger', 'GET'], ['/staff/finance/ledger/export', 'GET'], ['/staff/finance/liabilities', 'GET'], ['/staff/finance/reconcile', 'POST']]) {
+      await request(fUrl, fMethod, fMethod === 'POST' ? {} : undefined, {}, 403);
+      await request(fUrl, fMethod, fMethod === 'POST' ? {} : undefined, auth(customer.token), 403);
+      await request(fUrl, fMethod, fMethod === 'POST' ? {} : undefined, auth(clerk.token), 403);
+    }
+    const finAccess = await request('/staff/finance/access');
+    assert.deepEqual(finAccess, { pinRequired: false, unlocked: true });
+    await request('/staff/finance/overview?startAt=2026-02-30', 'GET', undefined, admin, 400);
+    await request('/staff/finance/overview?startAt=2026-12-05&endAt=2026-12-01', 'GET', undefined, admin, 400);
+    await request('/staff/finance/overview?startAt=2025-01-01&endAt=2026-12-04', 'GET', undefined, admin, 400);
+    await request(`/staff/finance/ledger?q=${'x'.repeat(81)}`, 'GET', undefined, admin, 400);
+    const finOverview = await request('/staff/finance/overview');
+    assert.equal(finOverview.cash.netInFen, dashboard.today.totalRevenueFen, 'finance net cash must match paid order revenue when no recharges/group sales occurred');
+    assert.equal(finOverview.cash.txCount, 6);
+    assert.equal(finOverview.cash.refundCount, 2);
+    assert.equal(finOverview.cash.grossInFen - finOverview.cash.refundOutFen, finOverview.cash.netInFen);
+    const wxCh = finOverview.channels.find(c => c.channel === 'wxpay');
+    const cashCh = finOverview.channels.find(c => c.channel === 'cash');
+    const storedCh = finOverview.channels.find(c => c.channel === 'stored');
+    assert.equal(wxCh.inCount, 1); assert.equal(wxCh.outCount, 1); assert.equal(wxCh.netFen, 0);
+    assert.equal(cashCh.inCount, 2); assert.equal(cashCh.outCount, 1); assert.equal(cashCh.netFen, doneOrder.payableFen);
+    assert.equal(storedCh.isCash, false); assert.equal(storedCh.netFen, 0);
+    const finLedgerAll = await request('/staff/finance/ledger');
+    assert.equal(finLedgerAll.total, 8);
+    assert.equal((await request('/staff/finance/ledger?direction=out')).total, 2);
+    const finLedgerOne = await request(`/staff/finance/ledger?q=${encodeURIComponent(doneOrder.orderNo)}`);
+    assert.equal(finLedgerOne.total, 1); assert.equal(finLedgerOne.items[0].orderId, doneOrder.id);
+    const finCsvRes = await fetch(`${base}/api/staff/finance/ledger/export`, { headers: admin });
+    assert.equal(finCsvRes.status, 200); assert.ok(finCsvRes.headers.get('content-type').includes('text/csv'));
+    const finCsvBuf = new Uint8Array(await finCsvRes.arrayBuffer());
+    assert.deepEqual([...finCsvBuf.slice(0, 3)], [239, 187, 191]);
+    const finCsvText = Buffer.from(finCsvBuf).toString('utf8');
+    assert.ok(finCsvText.includes(doneOrder.orderNo) && finCsvText.includes('已实际退还现金'));
+    checks++;
+    const finLiabBefore = await request('/staff/finance/liabilities');
+    assert.equal(finLiabBefore.lastReconciliation, null);
+    const finRecon = await request('/staff/finance/reconcile', 'POST', {});
+    assert.equal(finRecon.run.status, 'completed'); assert.equal(finRecon.run.differenceCount, 0);
+    const finLiabAfter = await request('/staff/finance/liabilities');
+    assert.equal(finLiabAfter.lastReconciliation.id, finRecon.run.id);
+    console.log('PASS: finance center guards staff-key-only access, reconciles cash vs stored channels, exports BOM CSV, and verifies ledger balances.');
     await request(`/staff/customers/${profile.id}`, 'PUT', { status: 'disabled' });
     await request('/staff/orders/offline', 'POST', draft(profile, product), admin, 404);
     await request('/staff/orders/offline', 'POST', baseline); // 相同请求重试不因后来停用档案而重建。
@@ -395,6 +437,50 @@ async function main() {
     assert.equal(offlineLedger.items[0].operatorName, '线下验收店员'); assert.equal(offlineLedger.items[0].userId, undefined);
     await assert.rejects(() => offlineLedgerBranch.listOfflineLedger('offline-profile', { pageSize: '11' }), /分页参数无效/);
     console.log('PASS: offline ledger filters only the CustomerProfile active link, paginates and resolves order/operator without User or phone lookup via adapter stub.');
+
+    // 财务 Prisma 分支与二级口令：验证储值消费不混入现金实收、线上储值不与账本重复统计、CSV 公式注入转义及口令校验。
+    const { FinanceService } = require(path.join(root, 'src/finance/finance.service'));
+    const finPrismaStub = new FinanceService(
+      { get: k => (k === 'FINANCE_PIN' ? '246810' : '') },
+      {
+        enabled: true,
+        paymentRecord: {
+          findMany: async args => args.where.status === 'refunded'
+            ? []
+            : [{ id: 'p-stored', channel: 'stored', amountFen: 3500, outTradeNo: 'OT-1', orderId: 'ord-s1', staffId: 'staff-user', note: '=1+1', paidAt: new Date('2026-12-04T02:00:00.000Z'), order: { id: 'ord-s1', orderNo: 'JF-S1', couponFen: 500, user: { id: 'u1', nickname: '储值顾客', phone: '13800001111' }, customerProfile: null } }],
+        },
+        storedRecharge: {
+          findMany: async () => [{ id: 'sr-1', userId: 'u1', channel: 'wxpay', amountFen: 10000, bonusFen: 2000, outTradeNo: 'RC-1', paidAt: new Date('2026-12-04T01:00:00.000Z'), user: { id: 'u1', nickname: '储值顾客', phone: '13800001111' } }],
+        },
+        memberBalanceLedger: {
+          findMany: async args => {
+            assert.ok(!args.where.sourceType.in.includes('stored_recharge'), 'must not double-count online stored_recharge from ledger');
+            return [{ id: 'l-1', accountId: 'acc-off', sourceType: 'staff_recharge', channel: 'wechat_offline', deltaFen: 5000, operatorId: 'staff-user', note: '门店扫码充卡', createdAt: new Date('2026-12-04T01:30:00.000Z'), account: { links: [{ customerProfile: { name: '档案会员', phone: '13900002222', memberNo: 'M01' }, user: null }] } }];
+          },
+        },
+        couponAsset: { findMany: async () => [] },
+        externalCoupon: { findMany: async () => [{ platform: 'meituan' }] },
+        staffMember: { findMany: async () => [{ userId: 'staff-user', name: '财务店员' }] },
+      },
+      {}, {}, {}, {}, {},
+    );
+    assert.deepEqual(finPrismaStub.getAccessStatus(), { pinRequired: true, unlocked: false });
+    assert.deepEqual(finPrismaStub.getAccessStatus('999999'), { pinRequired: true, unlocked: false });
+    assert.deepEqual(finPrismaStub.getAccessStatus('246810'), { pinRequired: true, unlocked: true });
+    assert.throws(() => finPrismaStub.assertAccess('wrong'), /口令/);
+    finPrismaStub.assertAccess('246810');
+    const stubOv = await finPrismaStub.getOverview({ startAt: '2026-12-04', endAt: '2026-12-04' });
+    assert.equal(stubOv.cash.onlineRechargeInFen, 10000);
+    assert.equal(stubOv.cash.offlineRechargeInFen, 5000);
+    assert.equal(stubOv.cash.orderCashInFen, 0, 'stored-balance order payment must not enter cash basis');
+    assert.equal(stubOv.cash.netInFen, 15000);
+    assert.equal(stubOv.fulfillment.netBalanceSpendFen, 3500);
+    assert.equal(stubOv.fulfillment.rechargeBonusFen, 2000);
+    assert.equal(stubOv.fulfillment.discountCouponFen, 500);
+    assert.equal(stubOv.fulfillment.meituanVerifiedCount, 1);
+    const stubCsv = await finPrismaStub.exportLedgerCsv({ startAt: '2026-12-04', endAt: '2026-12-04' });
+    assert.ok(stubCsv.csv.includes("'=1+1"), 'formula-leading cell must be prefixed with apostrophe');
+    console.log('PASS: finance Prisma branch separates cash vs stored fulfillment, prevents recharge double-counting, guards PIN & CSV formula injection.');
 
     console.log(`PASS: ${checks} local HTTP checks; profiles, orders, deduplication, payment, refund, permissions, garments and statistics.`);
     console.log('Scope: isolated memory backend only; no MySQL migration, real payment, or production data accessed.');
