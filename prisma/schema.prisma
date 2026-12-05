@@ -417,6 +417,8 @@ model ExternalCoupon {
   platform    String // meituan/douyin
   codeMasked  String // 打码存储（仅末 4 位）
   codeHash    String?  @unique // sha256(券码原文)，防重复登记；原文不落库
+  packageName String?
+  amountFen   Int      @default(0)
   status      String   @default("pending") // pending/verified/rejected/exception
   verifyType  String   @default("manual") // P0 恒为 manual
   staffId     String?

@@ -12,9 +12,10 @@ import { OnlineMemberDirectoryController } from './online-member-directory.contr
 import { OnlineMemberDirectoryService } from './online-member-directory.service';
 import { MemberLevelsModule } from '../member-levels/member-levels.module';
 import { AuthModule } from '../auth/auth.module';
+import { StoreRulesModule } from '../store-rules/store-rules.module';
 
 @Module({
-  imports: [AuthModule, MemberLevelsModule],
+  imports: [AuthModule, MemberLevelsModule, StoreRulesModule],
   controllers: [MembersController, StaffMembersController, CustomerProfilesController, CustomerTagsController, CustomerProfileAddressesController, OnlineMemberDirectoryController],
   providers: [MembersService, CustomerProfilesService, CustomerTagsService, CustomerProfileAddressesService, OnlineMemberDirectoryService],
   exports: [MembersService, CustomerProfilesService],

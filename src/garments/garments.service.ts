@@ -514,6 +514,22 @@ export class GarmentsService {
     return this.toStaffDto(current);
   }
 
+  async markLabelsPrinted(ids: string[], staffId = 'key') {
+    const unique = [...new Set((Array.isArray(ids) ? ids : []).map(id => String(id || '').trim()).filter(Boolean))];
+    if (!unique.length || unique.length > 100) throw new BadRequestException('请选择1至100件衣物');
+    if (this.prisma.enabled) {
+      const rows = await this.prisma.garment.findMany({ where: { id: { in: unique } }, select: { id: true, labelStatus: true } });
+      if (rows.length !== unique.length) throw new NotFoundException('部分衣物档案不存在');
+      await Promise.all(rows.map(row => this.prisma.garment.update({ where: { id: row.id }, data: { labelStatus: row.labelStatus === 'pending' ? 'printed' : 'reprinted', updatedBy: staffId } })));
+      return this.prisma.garment.findMany({ where: { id: { in: unique } }, select: { id: true, labelStatus: true } });
+    }
+    const result = unique.map(id => {
+      const row = this.mem.get(id); if (!row) throw new NotFoundException('部分衣物档案不存在');
+      row.labelStatus = row.labelStatus === 'pending' ? 'printed' : 'reprinted'; row.updatedBy = staffId; return { id, labelStatus: row.labelStatus };
+    });
+    return result;
+  }
+
   /** 门店：条件推进衣物状态并写状态流水；重复目标状态幂等返回。 */
   async advance(id: string, target: string, expectedVersion?: number, note?: string, staffId = 'key') {
     const statusNote = note?.trim() || null;

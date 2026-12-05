@@ -20,8 +20,8 @@ export class StoredController {
 
   /** 储值套餐档位（含赠送与入账金额） */
   @Get('tiers')
-  getTiers() {
-    return { tiers: this.marketing.getStoredTiers() };
+  async getTiers() {
+    return { tiers: await this.marketing.getStoredTiers() };
   }
 
   /** 创建储值单（pending）；同金额 30 分钟内重复提交复用原单 */

@@ -22,6 +22,9 @@ import { GarmentNoteDto } from './garment-note.dto';
 export class StaffGarmentsController {
   constructor(private readonly garments: GarmentsService) {}
 
+  @Post('garments/labels/printed')
+  markLabelsPrinted(@Body('ids') ids: string[], @Req() req: any) { return this.garments.markLabelsPrinted(ids, req.staffActor || 'key'); }
+
   /** 为一笔订单批量建档衣物（收衣后） */
   @Post('orders/:orderId/garments')
   create(@Param('orderId') orderId: string, @Body() dto: CreateGarmentsDto, @Req() req: any) {

@@ -4,7 +4,7 @@ const { open } = require('./lib/tab-diag.cjs');
 module.exports = async function runTab(target) {
   const d = await open('ext'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG, setDialogPlan, clearDialogs } = d;
   // 对话框计划经 dialog-driver 下发：setDialogPlan([{ action: 'accept'|'dismiss', text }])；dialogs 记录 "confirm|prompt: 文案 → action(text)"。
-  const CARDS_HTML = '<div class="card" id="extCard"><label>外部平台券（顾客出示美团/抖音券码，登记后请去平台商户端核销）</label><div class="ext-row"><select id="extPlatform"><option value="meituan">美团</option><option value="douyin">抖音</option></select><input id="extCode" type="text" placeholder="平台券码" autocomplete="off"></div><button class="btn-primary" type="button">登记券码</button><button class="btn-line" type="button">查看登记记录</button></div><div class="card hidden" id="extListCard"><div id="extList"></div></div>';
+  const CARDS_HTML = '<div class="card" id="extCard"><label>外部平台券（顾客出示美团/抖音券码，登记后请去平台商户端核销）</label><div class="ext-row"><select id="extPlatform"><option value="meituan">美团</option><option value="douyin">抖音</option></select><input id="extCode" type="text" placeholder="平台券码" autocomplete="off"></div><div class="ext-row"><input id="extPackageName" type="text" maxLength="100" placeholder="套餐名称，如：羽绒服3件套"><input id="extAmount" type="number" min="0" step="0.01" placeholder="套餐金额（元）" aria-label="套餐金额"></div><div class="ext-row"><select id="extStatusFilter" aria-label="券状态筛选"><option value="">待核销 / 异常</option><option value="verified">已核销</option><option value="rejected">已拒绝</option><option value="all">全部状态</option></select><select id="extPlatformFilter" aria-label="平台筛选"><option value="">全部平台</option><option value="meituan">美团</option><option value="douyin">抖音</option></select><button type="button" class="mini-btn">导出 CSV</button></div><button class="btn-primary" type="button">登记券码</button><button class="btn-line" type="button">查看登记记录</button></div><div class="card hidden" id="extListCard"><div id="extList"></div></div>';
   const listHidden = () => page.$eval('#extListCard', el => el.classList.contains('hidden'));
   const rowsSig = () => page.$$eval('#extList .ext-item', ns => ns.map(n => n.innerHTML.replace(/ onclick="[^"]*"/g, '').replace(/ type="button"/g, '')));
   const ops = () => page.$$eval('#extList .ext-ops button', ns => ns.map(n => n.className + '|' + n.textContent));
@@ -50,9 +50,9 @@ module.exports = async function runTab(target) {
     eq(await page.evaluate(() => window.calls), [{ kind: 'list' }]);
     assert.equal(await listHidden(), false);
     assert.deepEqual(await rowsSig(), [
-      '<div class="ext-head"><b>美团</b> MT-***-123<span class="status status-active">待核销</span></div><div class="coupon-meta">登记 2026-11-28 09:30</div><div class="ext-ops"><button class="mini-btn ok">已核销</button><button class="mini-btn">拒绝</button><button class="mini-btn warn">异常</button></div>',
-      '<div class="ext-head"><b>抖音</b> DY-***-456<span class="status status-used">异常</span></div><div class="coupon-meta">登记 2026-11-29 10:00 · 原因：平台券码无法识别</div><div class="ext-ops"><button class="mini-btn">纠正回待核销</button></div>',
-      '<div class="ext-head"><b>美团</b> MT-***-789<span class="status status-used">已核销</span></div><div class="coupon-meta">登记 2026-11-30 08:15 · 关联订单 JF-2026-100</div>'
+      '<div class="ext-head"><b>美团</b> MT-***-123<span class="status status-active">待核销</span></div><div class="coupon-meta">套餐 未填写 · ¥0.00 · 登记 2026-11-28 09:30</div><div class="ext-ops"><button class="mini-btn ok">已核销</button><button class="mini-btn">拒绝</button><button class="mini-btn warn">异常</button></div>',
+      '<div class="ext-head"><b>抖音</b> DY-***-456<span class="status status-used">异常</span></div><div class="coupon-meta">套餐 未填写 · ¥0.00 · 登记 2026-11-29 10:00 · 原因：平台券码无法识别</div><div class="ext-ops"><button class="mini-btn">纠正回待核销</button></div>',
+      '<div class="ext-head"><b>美团</b> MT-***-789<span class="status status-used">已核销</span></div><div class="coupon-meta">套餐 未填写 · ¥0.00 · 登记 2026-11-30 08:15 · 关联订单 JF-2026-100</div>'
     ]);
     check('initial structure, 查看登记记录 → GET + card visible, row markup (status class / meta parts / ops per status)', true);
     // Collapse → hidden without request; reopen → GET again.
@@ -100,7 +100,7 @@ module.exports = async function runTab(target) {
     await setDialogPlan([{ type: 'confirm', action: 'accept' }, { type: 'prompt', action: 'dismiss' }]); clearDialogs();
     await page.evaluate(() => { window.mode.verifyFail = true; });
     await clickOps(await rowOf('e1'), 0); await page.waitForFunction(() => window.toasts.length === 1); await settled();
-    assert.deepEqual(dialogs, ['confirm: 请确认已在美团/抖音商户端完成核销。是否关联洗护订单？ → accept', 'prompt: 关联的洗护订单 ID（可留空） → dismiss']);
+    assert.deepEqual(dialogs, ['confirm: 请确认已在美团/抖音商户端完成核销。是否关联洗护订单？ → accept', 'prompt: 关联的洗护订单号（可留空） → dismiss']);
     eq(await page.evaluate(() => window.calls), [{ kind: 'verify', id: 'e1', body: { result: 'verified' } }]);
     eq(await page.evaluate(() => window.toasts), [['状态已变化', false]]);
     await setDialogPlan([{ type: 'confirm', action: 'accept' }, { type: 'prompt', action: 'accept', text: '   ' }]); clearDialogs();

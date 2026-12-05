@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { MemberLevelsService } from '../member-levels/member-levels.service';
 import { MemberAccountService } from './member-account.service';
+import { StoreRulesService } from '../store-rules/store-rules.service';
 
 /**
  * 会员营销工具（双模：Prisma / 内存）。
@@ -52,6 +53,7 @@ export class MarketingService {
     private readonly prisma: PrismaService,
     private readonly memberLevels: MemberLevelsService,
     private readonly accounts: MemberAccountService,
+    private readonly storeRules: StoreRulesService,
   ) {}
 
   /* ---------- 储值卡 ---------- */
@@ -322,8 +324,9 @@ export class MarketingService {
   }
 
   /** 储值套餐档位（附入账金额，供小程序展示） */
-  getStoredTiers() {
-    return MarketingService.RECHARGE_TIERS.map((t) => ({
+  async getStoredTiers() {
+    const rules = await this.storeRules.get();
+    return rules.storedTiers.map((t) => ({
       ...t,
       creditFen: t.amountFen + t.bonusFen,
     }));
@@ -342,9 +345,9 @@ export class MarketingService {
   /* ---------- 储值单（充值流水） ---------- */
 
   /** 按规则核算赠送金额；自定义金额（非档位）无赠送 */
-  private computeBonus(amountFen: number) {
-    const tier = MarketingService.RECHARGE_TIERS.find((t) => t.amountFen === amountFen);
-    return tier ? tier.bonusFen : 0;
+  private async computeBonus(amountFen: number) {
+    const rules = await this.storeRules.get();
+    return rules.storedTiers.find(t => t.amountFen === amountFen)?.bonusFen || 0;
   }
 
   /**
@@ -375,7 +378,7 @@ export class MarketingService {
       });
       if (existing) return this.toRechargeDto(existing);
 
-      const bonusFen = this.computeBonus(amountFen);
+      const bonusFen = await this.computeBonus(amountFen);
       const row = await this.prisma.storedRecharge.create({
         data: {
           user: { connect: { id: userId } },
@@ -407,7 +410,7 @@ export class MarketingService {
         return this.toRechargeDto(r);
       }
     }
-    const bonusFen = this.computeBonus(amountFen);
+    const bonusFen = await this.computeBonus(amountFen);
     const row = {
       id: `sr-${++this.memSeq}`,
       userId,

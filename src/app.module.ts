@@ -17,6 +17,7 @@ import { StatsModule } from './stats/stats.module';
 import { FinanceModule } from './finance/finance.module';
 import { MarketingModule } from './marketing/marketing.module';
 import { MemberLevelsModule } from './member-levels/member-levels.module';
+import { StoreRulesModule } from './store-rules/store-rules.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { MemberLevelsModule } from './member-levels/member-levels.module';
     FinanceModule,
     MarketingModule,
     MemberLevelsModule,
+    StoreRulesModule,
     CatalogModule,
     OrdersModule,
     AddressesModule,

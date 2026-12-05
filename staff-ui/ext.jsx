@@ -15,6 +15,8 @@ function RegisterCard() {
       <select id="extPlatform"><option value="meituan">美团</option><option value="douyin">抖音</option></select>
       <input id="extCode" type="text" placeholder="平台券码" autoComplete="off" />
     </div>
+    <div className="ext-row"><input id="extPackageName" type="text" maxLength={100} placeholder="套餐名称，如：羽绒服3件套" /><input id="extAmount" type="number" min="0" step="0.01" placeholder="套餐金额（元）" aria-label="套餐金额" /></div>
+    <div className="ext-row"><select id="extStatusFilter" aria-label="券状态筛选" onChange={() => callLegacy('loadExtList')}><option value="">待核销 / 异常</option><option value="verified">已核销</option><option value="rejected">已拒绝</option><option value="all">全部状态</option></select><select id="extPlatformFilter" aria-label="平台筛选" onChange={() => callLegacy('loadExtList')}><option value="">全部平台</option><option value="meituan">美团</option><option value="douyin">抖音</option></select><button type="button" className="mini-btn" onClick={() => callLegacy('exportExtCsv')}>导出 CSV</button></div>
     <button className="btn-primary" type="button" onClick={() => callLegacy('registerExt')}>登记券码</button>
     <button className="btn-line" type="button" onClick={() => callLegacy('toggleExtList')}>查看登记记录</button>
   </div>

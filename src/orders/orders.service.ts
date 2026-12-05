@@ -8,6 +8,7 @@ import { MembersService } from '../members/members.service';
 import { CustomerProfilesService } from '../members/customer-profiles.service';
 import { MarketingService } from '../marketing/marketing.service';
 import { MemberAccountService } from '../marketing/member-account.service';
+import { StoreRulesService } from '../store-rules/store-rules.service';
 import { AuthService } from '../auth/auth.service';
 import { CreateOrderDto } from './create-order.dto';
 import { ORDER_STATUS_TEXT as STATUS_TEXT } from './order-meta';
@@ -34,6 +35,7 @@ export class OrdersService {
     private readonly auth: AuthService,
     private readonly customerProfiles: CustomerProfilesService,
     private readonly memberAccounts: MemberAccountService,
+    private readonly storeRules: StoreRulesService,
   ) {}
 
   async create(uid: string, dto: CreateOrderDto) {
@@ -73,7 +75,7 @@ export class OrdersService {
     const goodsFen = items.reduce((s, it) => s + it.priceSnapFen * it.qty, 0);
     // 取送费：服务端权威核算。到店自送免费；上门取送非会员收费，会员免费（减免额记 deliveryFreeFen）
     const { feeFen: deliveryFen, waivedFen: deliveryFreeFen } =
-      await this.members.computeDelivery(uid, dto.pickupType);
+      await this.members.computeDelivery(uid, dto.pickupType, goodsFen);
     // 优惠券（金额券）：归属/状态/门槛/有效期由服务端校验，面额取服务端快照；
     // 抵扣不超过商品金额（不抵取送费）。团购券不参与结算（独立线下核销）。
     let couponFen = 0;
@@ -273,8 +275,8 @@ export class OrdersService {
   /** 店员为线下档案创建洗护订单；同一草稿重试不重复建单。 */
   async createStaffOrder(dto: CreateStaffOrderDto, actor: string) {
     const requestHash = createHash('sha256').update(JSON.stringify({
-      actor, profileId: dto.customerProfileId, items: dto.items.map(i => [i.productId, i.qty]),
-      pickupType: dto.pickupType, deliveryFen: dto.pickupType === 'home' ? dto.deliveryFen ?? MembersService.HOME_DELIVERY_FEE_FEN : 0,
+      profileId: dto.customerProfileId, items: dto.items.map(i => [i.productId, i.qty]),
+      pickupType: dto.pickupType, deliveryFen: dto.pickupType === 'home' ? dto.deliveryFen ?? (await this.storeRules.get()).delivery.singleFen : 0,
       pickupSlot: dto.pickupSlot?.trim() || '', contact: dto.contact?.trim() || '',
       phone: String(dto.phone || '').replace(/[\s-]/g, ''), region: dto.region?.trim() || '',
       detail: dto.detail?.trim() || '', remark: dto.remark?.trim() || '',
@@ -308,7 +310,7 @@ export class OrdersService {
       }
     }
     const goodsFen = items.reduce((sum, item) => sum + item.priceSnapFen * item.qty, 0);
-    const deliveryFen = dto.pickupType === 'home' ? (dto.deliveryFen ?? MembersService.HOME_DELIVERY_FEE_FEN) : 0;
+    const deliveryFen = dto.pickupType === 'home' ? (dto.deliveryFen ?? (await this.storeRules.get()).delivery.singleFen) : 0;
     const payableFen = goodsFen + deliveryFen;
     if (!Number.isSafeInteger(payableFen) || payableFen < 1 || payableFen > 2147483647) throw new BadRequestException('订单金额超出允许范围');
     const phone = String(dto.phone || '').replace(/[\s-]/g, '');
@@ -321,7 +323,7 @@ export class OrdersService {
     const now = new Date();
     const data: any = {
       orderNo, userId: null, customerProfileId: dto.customerProfileId,
-      source: actor === 'key' ? 'staff_web' : 'staff_miniapp', createdBy: actor,
+      source: ['key', '店长'].includes(actor) || !actor ? 'staff_web' : 'staff_miniapp', createdBy: actor || 'key',
       clientRequestId: dto.clientRequestId, requestHash,
       status: 'pending_pay', pickupType: dto.pickupType, deliveryType: dto.pickupType,
       garmentSequence: 0, garmentRevision: 0, garmentReviewedRevision: 0, expectedGarmentCount: null,

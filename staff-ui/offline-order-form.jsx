@@ -44,7 +44,8 @@ function CustomerPicker({ view, locked }) {
     </div>
     <div id="offlineCustomerResults" className="coupon-meta" aria-live="polite">
       {selectedText ? selectedText : search.phase === 'loading' ? '正在查询顾客档案…' : null}
-      {!selectedText && search.phase === 'ready' && search.profiles.length === 0 ? '未找到可用档案，请先在会员页创建或启用线下顾客档案。' : null}
+      {!selectedText && search.phase === 'ready' && search.profiles.length === 0 ? '未找到档案，可在此直接建立线下顾客档案。' : null}
+      {!selectedText && search.phase === 'ready' && search.profiles.length === 0 ? <div className="offline-inline-profile"><input id="offlineNewCustomerName" maxLength={80} placeholder="新客称呼" /><input id="offlineNewCustomerPhone" inputMode="numeric" maxLength={11} placeholder="11位手机号" /><label><input id="offlineNewCustomerConsent" type="checkbox" /> 已告知并同意建立门店档案</label><button type="button" className="mini-btn ok" disabled={locked} onClick={() => callLegacy('createOfflineProfileInline')}>建档并关联</button></div> : null}
       {!selectedText && search.phase === 'ready' && search.profiles.map((profile, index) => <div key={index} className="offline-customer-choice">
         <span>{[profile.name, profile.phone, profile.memberNo].filter(Boolean).join(' · ')}</span>
         <button type="button" className="mini-btn" disabled={locked} onClick={() => callLegacy('selectOfflineProfile', 'jf:offline-profile-select', index)}>选择</button>
@@ -119,7 +120,7 @@ function OfflineOrderForm({ view }) {
   const locked = view.locked
   const isHome = home(view)
   return <>
-    <div className="coupon-meta" style={{ marginTop: 0 }}>仅关联独立线下顾客档案，不关联微信用户。先创建待支付订单；顾客实际付款后再登记收款。</div>
+    <div className="coupon-meta" style={{ marginTop: 0 }}>仅关联独立线下顾客档案，不关联微信用户。新客可原地建档；支持建单时完成现金或扫码收款。</div>
     <div className="offline-order-grid">
       <CustomerPicker view={view} locked={locked} />
       <ItemRows view={view} locked={locked} />
@@ -141,6 +142,8 @@ function OfflineOrderForm({ view }) {
       <div className="full"><TextField textarea id="offlineRemark" label="顾客备注（选填）" value={view.fields.offlineRemark} locked={locked} inputProps={{ maxLength: 200 }} /></div>
     </div>
     <button className="btn-primary" id="createOfflineOrderBtn" type="button" disabled={view.creating} onClick={() => callLegacy('createOfflineOrder', 'jf:offline-order-create')}>{view.creating ? '正在创建…' : view.hasKey ? '重试原请求' : '创建待支付订单'}</button>
+    <label className="offline-quick-pay"><input id="offlineQuickPay" type="checkbox" disabled={view.creating} onChange={event => { const select = document.getElementById('offlineQuickPayChannel'); if (select) select.disabled = !event.currentTarget.checked }} /> 建单后立即登记实收款</label>
+    <select id="offlineQuickPayChannel" aria-label="收款方式" disabled><option value="cash">现金</option><option value="wechat_offline">微信扫码</option><option value="alipay_offline">支付宝扫码</option><option value="other_offline">其他线下收款</option></select>
     <button className="mini-btn warn" id="resetOfflineDraftBtn" type="button" hidden={!view.hasKey} onClick={() => callLegacy('resetOfflineDraft', 'jf:offline-draft-reset')}>放弃失败请求草稿并重新生成编号</button>
     <div id="offlineOrderHint" className="coupon-meta" aria-live="polite">{view.hint.text}{view.hint.retryProducts ? <> <button type="button" className="mini-btn" onClick={() => callLegacy('loadOfflineProducts', 'jf:offline-products-retry')}>重试加载商品</button></> : null}</div>
   </>

@@ -121,6 +121,7 @@ function OrderActions({ order, isGroupOrder, offline }) {
       <div className="coupon-meta">{offline ? '请先实际退还顾客款项，再填写原因登记。此操作只记录退款，不发起资金退还。' : '当前仅更新系统账务状态并退回优惠券，尚未接入微信原路退款。'}</div>
     </> : null}
     {order.payStatus === 'refunded' ? <div className="coupon-meta">已退款 {fen(order.paidFen)}</div> : null}
+    {offline && order.items?.length ? <button type="button" className="btn-line" onClick={() => callLegacy('printCustomerReceipt', null, order)}>打印顾客收衣小票</button> : null}
   </>
 }
 

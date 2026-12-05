@@ -120,9 +120,25 @@ function TagsCard({ view }) {
   </div>
 }
 
+function OperationsRulesCard({ view }) {
+  const rules = view.operationsRules || { storedTiers: [], welcomeCoupon: {}, delivery: {} }
+  const money = n => ((Number(n) || 0) / 100).toFixed(2)
+  const field = (group, key, value) => callLegacy('updateOperationsRule', 'jf:operations-rule-field', group, key, value)
+  return <div className="card">
+    <CardTitle title="门店运营规则" note="小程序展示与订单结算统一按此配置计算。金额单位为元。" label="门店" />
+    <h4>储值档位</h4>
+    {(rules.storedTiers || []).map((tier, index) => <div className="member-point-rule" key={index}><span>充</span><input aria-label={`第${index + 1}档储值金额`} type="number" min="10" step="1" value={view.operationsEdits?.[`tier:${index}:amountFen`] ?? money(tier.amountFen)} onChange={e => field('tier', `${index}:amountFen`, e.currentTarget.value)} /><span>元，赠</span><input aria-label={`第${index + 1}档赠送金额`} type="number" min="0" step="1" value={view.operationsEdits?.[`tier:${index}:bonusFen`] ?? money(tier.bonusFen)} onChange={e => field('tier', `${index}:bonusFen`, e.currentTarget.value)} /><span>元</span></div>)}
+    <div><label>新人礼</label><label className="check-line"><input type="checkbox" checked={view.operationsEdits?.welcomeEnabled ?? rules.welcomeCoupon.enabled} onChange={e => field('welcomeCoupon', 'enabled', e.currentTarget.checked)} />启用新人券</label><div className="member-point-rule"><span>满</span><input type="number" min="0" aria-label="新人券使用门槛元" value={view.operationsEdits?.welcomeThreshold ?? money(rules.welcomeCoupon.thresholdFen)} onChange={e => field('welcomeCoupon', 'thresholdFen', e.currentTarget.value)} /><span>减</span><input type="number" min="0" aria-label="新人券面额元" value={view.operationsEdits?.welcomeAmount ?? money(rules.welcomeCoupon.amountFen)} onChange={e => field('welcomeCoupon', 'amountFen', e.currentTarget.value)} /><span>元，有效期</span><input type="number" min="1" max="365" aria-label="新人券有效天数" value={view.operationsEdits?.welcomeDays ?? rules.welcomeCoupon.validDays} onChange={e => field('welcomeCoupon', 'validDays', e.currentTarget.value)} /><span>天</span></div></div>
+    <div><label>配送费</label><div className="member-point-rule"><span>单程</span><input type="number" min="0" aria-label="单程配送费元" value={view.operationsEdits?.singleFee ?? money(rules.delivery.singleFen)} onChange={e => field('delivery', 'singleFen', e.currentTarget.value)} /><span>元，往返</span><input type="number" min="0" aria-label="往返配送费元" value={view.operationsEdits?.roundFee ?? money(rules.delivery.roundTripFen)} onChange={e => field('delivery', 'roundTripFen', e.currentTarget.value)} /><span>元，满</span><input type="number" min="0" aria-label="免配送费门槛元" value={view.operationsEdits?.freeThreshold ?? money(rules.delivery.freeThresholdFen)} onChange={e => field('delivery', 'freeThresholdFen', e.currentTarget.value)} /><span>元免配送费</span></div></div>
+    <button type="button" className="btn-primary" disabled={view.operationsPhase === 'loading'} onClick={() => callLegacy('saveOperationsRules')}>保存门店运营规则</button>
+    {view.operationsMessage ? <p className="coupon-meta">{view.operationsMessage}</p> : null}
+  </div>
+}
+
 function MemberRules({ view }) {
   return <>
     <div className="member-two-column"><LevelCard view={view} /><PointsCard view={view} /></div>
+    <OperationsRulesCard view={view} />
     <TagsCard view={view} />
   </>
 }

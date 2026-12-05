@@ -24,13 +24,14 @@ export class StaffExternalCouponsController {
   /** 登记券码（打码存储，重复登记 400） */
   @Post()
   register(@Body() dto: RegisterExternalDto) {
-    return this.external.register(dto);
+    return this.external.register({ ...dto, amountFen: Math.round(Number(dto.amount || 0) * 100) });
   }
 
   /** 登记列表（待处理在前，?status= 过滤） */
   @Get()
-  list(@Query('status') status?: string) {
-    return this.external.list(status);
+  list(@Query() query: any) {
+    const status = query.status === 'all' ? undefined : query.status || 'pending,exception';
+    return this.external.list(status, { platform: query.platform, startAt: query.startAt, endAt: query.endAt });
   }
 
   @Get(':id')

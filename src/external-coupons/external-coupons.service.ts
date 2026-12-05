@@ -24,7 +24,7 @@ export class ExternalCouponsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** 登记券码：原文只用于打码与哈希，不存储 */
-  async register(dto: { platform: string; code: string; staffName?: string }) {
+  async register(dto: { platform: string; code: string; staffName?: string; packageName?: string; amountFen?: number }) {
     const hash = this.hashCode(dto.code);
     if (await this.findByHash(hash)) {
       throw new BadRequestException('该券码已登记过，请勿重复录入');
@@ -38,6 +38,8 @@ export class ExternalCouponsService {
           codeMasked: masked,
           codeHash: hash,
           staffId: dto.staffName ?? null,
+          packageName: dto.packageName?.trim() || null,
+          amountFen: dto.amountFen || 0,
         },
       });
       return this.toDto(row);
@@ -51,6 +53,7 @@ export class ExternalCouponsService {
       status: 'pending',
       verifyType: 'manual',
       staffId: dto.staffName ?? null,
+      packageName: dto.packageName?.trim() || null, amountFen: dto.amountFen || 0,
       reviewStaffId: null,
       orderId: null,
       exceptionReason: null,
@@ -62,18 +65,25 @@ export class ExternalCouponsService {
   }
 
   /** 列表：默认待处理在前，可按状态过滤 */
-  async list(status?: string) {
+  async list(status?: string, filters: any = {}) {
+    const statuses = status?.split(',').filter(Boolean);
+    if (statuses?.some((value: string) => !['pending', 'verified', 'rejected', 'exception'].includes(value))) throw new BadRequestException('外部券状态筛选无效');
+    if (filters.platform && !['meituan', 'douyin'].includes(filters.platform)) throw new BadRequestException('平台筛选无效');
+    const parseDate = (value: any) => { if (!value) return undefined; const date = new Date(value); if (Number.isNaN(date.getTime())) throw new BadRequestException('日期筛选无效'); return date; };
+    const startAt = parseDate(filters.startAt), endAt = parseDate(filters.endAt);
+    if (startAt && endAt && startAt > endAt) throw new BadRequestException('开始日期不能晚于结束日期');
+    const where: any = { ...(statuses?.length === 1 ? { status: statuses[0] } : statuses?.length ? { status: { in: statuses } } : {}), ...(filters.platform ? { platform: filters.platform } : {}), ...(startAt || endAt ? { createdAt: { ...(startAt ? { gte: startAt } : {}), ...(endAt ? { lte: endAt } : {}) } } : {}) };
     if (this.prisma.enabled) {
       const rows = await this.prisma.externalCoupon.findMany({
-        where: status ? { status } : undefined,
+        where,
         orderBy: { createdAt: 'desc' },
-        take: 100,
+        take: 500,
       });
-      return this.sortRows(rows.map((r) => this.toDto(r)));
+      return this.sortRows(await Promise.all(rows.map(async r => ({ ...this.toDto(r), orderNo: await this.orderNo(r.orderId) }))));
     }
     return this.sortRows(
       [...this.mem.values()]
-        .filter((r) => !status || r.status === status)
+        .filter((r) => (!statuses?.length || statuses.includes(r.status)) && (!filters.platform || r.platform === filters.platform) && (!startAt || new Date(r.createdAt) >= startAt) && (!endAt || new Date(r.createdAt) <= endAt))
         .map((r) => this.toDto(r)),
     );
   }
@@ -82,6 +92,12 @@ export class ExternalCouponsService {
     const row = await this.getRaw(id);
     if (!row) throw new NotFoundException('登记记录不存在');
     return this.toDto(row);
+  }
+
+  private async orderNo(orderId: string | null) {
+    if (!orderId || !this.prisma.enabled) return orderId;
+    const order = await this.prisma.washOrder.findUnique({ where: { id: orderId }, select: { orderNo: true } });
+    return order?.orderNo || orderId;
   }
 
   /** 仅供财务服务在无数据库内存模式下统计外部券核销情况。 */
@@ -104,7 +120,7 @@ export class ExternalCouponsService {
     this.checkTransition(row.status, result);
 
     if (result === 'verified' && opts.orderId) {
-      await this.checkOrderExists(opts.orderId);
+      opts.orderId = await this.resolveOrderId(opts.orderId);
     }
 
     const patch = {
@@ -177,6 +193,13 @@ export class ExternalCouponsService {
     }
   }
 
+  private async resolveOrderId(key: string) {
+    if (!this.prisma.enabled) return key;
+    const order = await this.prisma.washOrder.findFirst({ where: { OR: [{ id: key }, { orderNo: key }] }, select: { id: true } });
+    if (!order) throw new BadRequestException('关联的洗护订单不存在');
+    return order.id;
+  }
+
   private async findByHash(hash: string) {
     if (this.prisma.enabled) {
       return this.prisma.externalCoupon.findUnique({ where: { codeHash: hash } });
@@ -220,6 +243,8 @@ export class ExternalCouponsService {
       staffName: r.staffId ?? null,
       reviewStaffName: r.reviewStaffId ?? null,
       orderId: r.orderId ?? null,
+      orderNo: r.orderNo ?? null,
+      packageName: r.packageName ?? null, amountFen: Number(r.amountFen || 0),
       exceptionReason: r.exceptionReason ?? null,
       createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : r.createdAt,
       verifiedAt: r.verifiedAt instanceof Date ? r.verifiedAt.toISOString() : r.verifiedAt ?? null,

@@ -27,6 +27,16 @@ export class StaffGuard implements CanActivate {
 
     const expected = this.config.get('STAFF_KEY') || 'dev-staff-key';
     const keyOk = req.headers['x-staff-key'] === expected;
+    const resolveKeyActor = async () => {
+      const encodedActor = String(req.headers['x-staff-actor'] || '').trim();
+      let requested = '';
+      try { requested = encodedActor ? Buffer.from(encodedActor, 'base64').toString('utf8').trim() : ''; } catch { throw new ForbiddenException('当班人信息无效，请重新选择'); }
+      if (!requested || requested === '店长') { req.staffActor = 'key'; return; }
+      const members = await this.staff.list();
+      const member = members.find((item: any) => item.status === 'active' && item.name === requested);
+      if (!member) throw new ForbiddenException('当前当班人已停用或不存在，请重新选择');
+      req.staffActor = member.name;
+    };
 
     if (path.startsWith('/api/staff/team')) {
       if (keyOk) return true;
@@ -34,13 +44,13 @@ export class StaffGuard implements CanActivate {
     }
     if (path.startsWith('/api/staff/finance')) {
       if (keyOk) {
-        req.staffActor = 'key';
+        await resolveKeyActor();
         return true;
       }
       throw new ForbiddenException('财务板块仅限门店工作台密钥访问');
     }
     if (keyOk) {
-      req.staffActor = 'key';
+      await resolveKeyActor();
       return true;
     }
 

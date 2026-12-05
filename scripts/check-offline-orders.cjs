@@ -67,7 +67,14 @@ async function main() {
     const csvBytes = new Uint8Array(await csvResponse.arrayBuffer()); assert.deepEqual([...csvBytes.slice(0, 3)], [239, 187, 191]); checks++;
     await request('/staff/customers?q=13', 'GET', undefined, auth(customer.token), 403);
     const team = await request('/staff/team', 'POST', { userId: clerk.user.id, name: '验证店员' });
+    const actorMeta = await request('/staff/meta'); assert.ok(actorMeta.staffMembers.some(member => member.name === '验证店员'));
+    await request('/staff/meta', 'GET', undefined, { ...admin, 'x-staff-actor': Buffer.from('伪造店员').toString('base64') }, 403);
     await request('/staff/team', 'GET', undefined, auth(clerk.token), 403);
+    const storeRules = await request('/staff/marketing/operations-rules');
+    assert.equal(storeRules.welcomeCoupon.enabled, true); assert.equal(storeRules.delivery.singleFen, 500);
+    const updatedRules = await request('/staff/marketing/operations-rules', 'POST', { ...storeRules, storedTiers: [...storeRules.storedTiers, { amountFen: 30000, bonusFen: 2500 }] });
+    assert.ok(updatedRules.storedTiers.some(tier => tier.amountFen === 30000));
+    await request('/staff/marketing/operations-rules', 'POST', { ...storeRules, storedTiers: [{ amountFen: 100, bonusFen: 500 }] }, admin, 400);
     await request('/staff/customers', 'POST', { name: '测试顾客', phone: '13800000001', consentConfirmed: false }, admin, 400);
     const profile = await request('/staff/customers', 'POST', { name: '测试顾客', phone: '138-0000-0001', consentConfirmed: true, address: '朝阳区测试路1号', note: '验证档案' });
     assert.equal(profile.phoneNormalized, '13800000001');
@@ -133,11 +140,19 @@ async function main() {
     const paidResults = await Promise.all([0, 1].map(() => fetch(`${base}/api/staff/orders/${created.id}/offline-payment`, { method: 'POST', headers: { ...admin, 'Content-Type': 'application/json' }, body: JSON.stringify(paymentBody) })));
     assert.equal(paidResults.filter(r => r.ok).length, 1); assert.equal(paidResults.filter(r => r.status === 400).length, 1); checks += 2;
     const paid = await request(`/staff/orders/${created.id}`); assert.equal(paid.status, 'pending_pickup'); assert.equal(paid.payment.channel, 'cash'); assert.equal(paid.payment.note, paymentBody.note); assert.equal(paid.payment.staffId, 'key');
+    const quickDraft = draft(profile, product, { remark: '柜台一步收款' });
+    const quickBody = { ...quickDraft, payment: { channel: 'wechat_offline' } };
+    const clerkActor = Buffer.from('验证店员').toString('base64');
+    const quickPaid = await request('/staff/orders/offline/quick-pay', 'POST', quickBody, { ...admin, 'x-staff-actor': clerkActor });
+    assert.equal(quickPaid.payStatus, 'paid'); assert.equal(quickPaid.payment.channel, 'wechat_offline'); assert.equal(quickPaid.payment.staffId, '验证店员');
+    const quickRetry = await request('/staff/orders/offline/quick-pay', 'POST', quickBody, { ...admin, 'x-staff-actor': clerkActor }); assert.equal(quickRetry.id, quickPaid.id);
     await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'cancelled' }, admin, 400);
     await request(`/staff/orders/${created.id}/status`, 'POST', { status: 'received' });
     const intake = { items: [{ requestKey: 'verify-garment-001', category: '外套', desc: '线下订单衣物' }], expectedGarmentCount: 1 };
     const createdGarments = await request(`/staff/orders/${created.id}/garments`, 'POST', intake);
     const garments = await request(`/staff/orders/${created.id}/garments`); assert.equal(garments.length, 1);
+    const printed = await request('/staff/garments/labels/printed', 'POST', { ids: [garments[0].id] }); assert.equal(printed[0].labelStatus, 'printed');
+    const reprinted = await request('/staff/garments/labels/printed', 'POST', { ids: [garments[0].id] }); assert.equal(reprinted[0].labelStatus, 'reprinted');
     assert.equal(garments[0].id, createdGarments[0].id); assert.equal(garments[0].version, 1);
     assert.deepEqual(garments[0].nextStatuses.map(s => s.status), ['washing', 'exception']);
     const retryGarments = await request(`/staff/orders/${created.id}/garments`, 'POST', intake);
@@ -264,7 +279,7 @@ async function main() {
     assert.equal(new Set(allOrderNos).size, allOrderNos.length, 'order numbers must be unique across online and offline orders');
     assert.ok(dashboard.topProducts.length);
     // 门店代录（含上方完成流转验证的 doneOrder）计入线下来源；小程序单已退款/取消，不计收入。
-    assert.equal(dashboard.sourceBreakdown.offline.orders, 4);
+    assert.equal(dashboard.sourceBreakdown.offline.orders, 5);
     assert.equal(dashboard.sourceBreakdown.offline.revenueFen, dashboard.today.totalRevenueFen);
     assert.equal(dashboard.sourceBreakdown.online.orders, 0);
     const { StatsService } = require(path.join(root, 'src/stats/stats.service'));
@@ -285,7 +300,7 @@ async function main() {
     await request(`/staff/finance/ledger?q=${'x'.repeat(81)}`, 'GET', undefined, admin, 400);
     const finOverview = await request('/staff/finance/overview');
     assert.equal(finOverview.cash.netInFen, dashboard.today.totalRevenueFen, 'finance net cash must match paid order revenue when no recharges/group sales occurred');
-    assert.equal(finOverview.cash.txCount, 6);
+    assert.equal(finOverview.cash.txCount, 7);
     assert.equal(finOverview.cash.refundCount, 2);
     assert.equal(finOverview.cash.grossInFen - finOverview.cash.refundOutFen, finOverview.cash.netInFen);
     const wxCh = finOverview.channels.find(c => c.channel === 'wxpay');
@@ -293,9 +308,11 @@ async function main() {
     const storedCh = finOverview.channels.find(c => c.channel === 'stored');
     assert.equal(wxCh.inCount, 1); assert.equal(wxCh.outCount, 1); assert.equal(wxCh.netFen, 0);
     assert.equal(cashCh.inCount, 2); assert.equal(cashCh.outCount, 1); assert.equal(cashCh.netFen, doneOrder.payableFen);
+    const quickPayChannel = finOverview.channels.find(c => c.channel === 'wechat_offline');
+    assert.equal(quickPayChannel.inCount, 2); assert.ok(quickPayChannel.netFen >= quickPaid.payableFen);
     assert.equal(storedCh.isCash, false); assert.equal(storedCh.netFen, 0);
     const finLedgerAll = await request('/staff/finance/ledger');
-    assert.equal(finLedgerAll.total, 8);
+    assert.equal(finLedgerAll.total, 9);
     assert.equal((await request('/staff/finance/ledger?direction=out')).total, 2);
     const finLedgerOne = await request(`/staff/finance/ledger?q=${encodeURIComponent(doneOrder.orderNo)}`);
     assert.equal(finLedgerOne.total, 1); assert.equal(finLedgerOne.items[0].orderId, doneOrder.id);

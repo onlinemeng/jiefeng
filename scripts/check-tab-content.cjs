@@ -97,7 +97,7 @@ module.exports = async function runTab(target) {
     await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.upFail = true; });
     await setFile('.brand-avatar-box input[type=file]', 'fail');
     await waitCalls(1); await waitToasts(1); await settled();
-    eq(await page.evaluate(() => window.calls), [{ kind: 'upload', fields: ['file'], file: { name: 'jf-tab-fail.png', size: 7, type: 'image/png' }, headers: ['x-staff-key'] }]);
+    eq(await page.evaluate(() => window.calls), [{ kind: 'upload', fields: ['file'], file: { name: 'jf-tab-fail.png', size: 7, type: 'image/png' }, headers: ['x-staff-key', 'x-staff-actor'] }]);
     eq(await page.evaluate(() => window.toasts), [['上传失败', false]]);
     assert.equal(await avatar(), '|none');
     await page.evaluate(() => { window.calls = []; window.toasts = []; window.mode.upFail = false; });

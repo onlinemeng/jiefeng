@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { MarketingService } from './marketing.service';
+import { StoreRulesService } from '../store-rules/store-rules.service';
 
 /**
  * 会员营销工具接口（门店端）。
@@ -7,7 +8,13 @@ import { MarketingService } from './marketing.service';
  */
 @Controller('staff/marketing')
 export class MarketingController {
-  constructor(private readonly marketing: MarketingService) {}
+  constructor(private readonly marketing: MarketingService, private readonly storeRules: StoreRulesService) {}
+
+  @Get('operations-rules')
+  getOperationsRules() { return this.storeRules.get(); }
+
+  @Post('operations-rules')
+  setOperationsRules(@Body() body: any) { return this.storeRules.set(body); }
 
   /* ---------- 储值卡 ---------- */
 

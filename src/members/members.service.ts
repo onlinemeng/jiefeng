@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { StoreRulesService } from '../store-rules/store-rules.service';
 
 /**
  * 会员体系（P1 首版：免费取送权益）
@@ -16,7 +17,7 @@ export class MembersService {
   /** 上门取送费（分）。首版固定价，后续可做距离/重量阶梯 */
   static readonly HOME_DELIVERY_FEE_FEN = 500;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly storeRules: StoreRulesService) {}
 
   /** 我的会员状态 + 取送费规则（结算页/我的页展示用） */
   async getMine(uid: string) {
@@ -26,10 +27,10 @@ export class MembersService {
       memberLevel: m.level,
       isMember,
       freePickupUntil: m.until,
-      deliveryFeeFen: MembersService.HOME_DELIVERY_FEE_FEN,
+      deliveryFeeFen: (await this.storeRules.get()).delivery.singleFen,
       benefitText: isMember
         ? '会员权益生效中：上门取送免费'
-        : `上门取送费 ${(MembersService.HOME_DELIVERY_FEE_FEN / 100).toFixed(0)} 元/单，会员免费`,
+        : `上门取送费 ${((await this.storeRules.get()).delivery.singleFen / 100).toFixed(0)} 元/单，会员免费`,
     };
   }
 
@@ -37,13 +38,14 @@ export class MembersService {
    * 取送费核算（下单时服务端权威计算）。
    * 返回 { feeFen, waivedFen }：feeFen 实际收取，waivedFen 会员减免金额（计入 deliveryFreeFen 字段）。
    */
-  async computeDelivery(uid: string, pickupType: string): Promise<{ feeFen: number; waivedFen: number }> {
+  async computeDelivery(uid: string, pickupType: string, goodsFen = 0): Promise<{ feeFen: number; waivedFen: number }> {
     if (pickupType !== 'home') return { feeFen: 0, waivedFen: 0 };
+    const delivery = (await this.storeRules.get()).delivery;
     const m = await this.getRaw(uid);
-    if (this.isMemberActive(m)) {
-      return { feeFen: 0, waivedFen: MembersService.HOME_DELIVERY_FEE_FEN };
+    if (this.isMemberActive(m) || (delivery.freeThresholdFen > 0 && goodsFen >= delivery.freeThresholdFen)) {
+      return { feeFen: 0, waivedFen: delivery.singleFen };
     }
-    return { feeFen: MembersService.HOME_DELIVERY_FEE_FEN, waivedFen: 0 };
+    return { feeFen: delivery.singleFen, waivedFen: 0 };
   }
 
   /** 门店开通/续期会员：有效期从 max(当前时间, 原截止时间) 起累加天数 */

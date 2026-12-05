@@ -8,9 +8,10 @@ import { MemberAccountService } from './member-account.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthModule } from '../auth/auth.module';
 import { MemberLevelsModule } from '../member-levels/member-levels.module';
+import { StoreRulesModule } from '../store-rules/store-rules.module';
 
 @Module({
-  imports: [AuthModule, forwardRef(() => MemberLevelsModule)],
+  imports: [AuthModule, forwardRef(() => MemberLevelsModule), StoreRulesModule],
   controllers: [MarketingController, StoredController, PointsController, MemberAccountController, StaffMemberAccountController],
   providers: [MarketingService, MemberAccountService, PrismaService],
   exports: [MarketingService, MemberAccountService],

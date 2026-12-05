@@ -1,0 +1,3 @@
+ALTER TABLE `ExternalCoupon`
+  ADD COLUMN `packageName` VARCHAR(191) NULL,
+  ADD COLUMN `amountFen` INTEGER NOT NULL DEFAULT 0;

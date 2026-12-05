@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { StoreRulesService } from '../store-rules/store-rules.service';
 
 /**
  * 优惠券（金额券）体系：参与订单结算，与团购券（独立核销）互不影响。
@@ -22,7 +23,7 @@ export class DiscountsService {
     validDays: 30,
   };
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly storeRules: StoreRulesService) {}
 
   /** 我的优惠券：可用的在前；首次访问自动补发新人礼 */
   async listMine(uid: string) {
@@ -156,7 +157,9 @@ export class DiscountsService {
 
   /** 新人礼：每人一次，welcomeCouponAt / memWelcomed 防重 */
   private async ensureWelcome(uid: string) {
-    const w = DiscountsService.WELCOME;
+    const rules = await this.storeRules.get();
+    if (!rules.welcomeCoupon.enabled) return;
+    const w = { title: `新人礼 · 满${Math.round(rules.welcomeCoupon.thresholdFen / 100)}减${Math.round(rules.welcomeCoupon.amountFen / 100)}`, ...rules.welcomeCoupon };
     if (this.prisma.enabled) {
       const user = await this.prisma.user.findUnique({ where: { id: uid } });
       if (!user || user.welcomeCouponAt) return;

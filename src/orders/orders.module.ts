@@ -8,9 +8,10 @@ import { AddressesModule } from '../addresses/addresses.module';
 import { DiscountsModule } from '../discounts/discounts.module';
 import { MembersModule } from '../members/members.module';
 import { MarketingModule } from '../marketing/marketing.module';
+import { StoreRulesModule } from '../store-rules/store-rules.module';
 
 @Module({
-  imports: [AuthModule, CatalogModule, AddressesModule, DiscountsModule, MembersModule, MarketingModule],
+  imports: [AuthModule, CatalogModule, AddressesModule, DiscountsModule, MembersModule, MarketingModule, StoreRulesModule],
   controllers: [OrdersController, StaffOrdersController],
   providers: [OrdersService],
   exports: [OrdersService],

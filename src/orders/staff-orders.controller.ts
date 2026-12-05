@@ -25,6 +25,18 @@ export class StaffOrdersController {
     return this.orders.createStaffOrder(dto, req.staffActor || 'key');
   }
 
+  @Post('offline/quick-pay')
+  async createOfflineAndPay(@Body() body: any, @Req() req: any) {
+    const { payment, ...orderDto } = body || {};
+    if (!payment || !['cash', 'wechat_offline', 'alipay_offline', 'other_offline'].includes(payment.channel)) throw new BadRequestException('请选择有效的线下收款方式');
+    const order = await this.orders.createStaffOrder(orderDto, req.staffActor || 'key');
+    if (order.payStatus === 'paid') {
+      if (order.payment?.channel !== payment.channel || order.payment?.note !== (payment.note || null)) throw new BadRequestException('该建单请求已使用其他参数收款');
+      return order;
+    }
+    return this.orders.recordStaffPayment(order.id, { amountFen: order.payableFen, channel: payment.channel, note: payment.note }, req.staffActor || 'key');
+  }
+
   /** 查看线下档案账户余额；此余额仅用于提示，支付时服务端重新校验。 */
   @Get(':id/balance')
   balance(@Param('id') id: string) {

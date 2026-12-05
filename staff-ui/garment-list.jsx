@@ -27,6 +27,7 @@ function GarmentRow({ garment }) {
     <div className="g-thumbs">
       {photos.map((url, index) => <img key={`${url}-${index}`} src={url} className="g-thumb" alt={`${garment.garmentNo} 衣物照片`} onClick={openPhoto(url)} />)}
       <span className="g-photo-count">照片 {photos.length}/9</span>
+      <span className={`status ${garment.labelStatus === 'printed' || garment.labelStatus === 'reprinted' ? 'status-active' : 'status-used'}`}>{garment.labelStatus === 'reprinted' ? '已补打' : garment.labelStatus === 'printed' ? '已打印' : '待打印'}</span>
     </div>
     <div className="g-item-actions">
       <Button type="button" variant="outline" size="sm" className="mini-btn" onClick={() => callLegacy('printGarmentLabels', null, [garment])}>打印水洗唛</Button>

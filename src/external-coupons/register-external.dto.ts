@@ -15,6 +15,9 @@ export class RegisterExternalDto {
   @IsString()
   @Length(1, 32)
   staffName?: string;
+
+  @IsOptional() @IsString() @Length(1, 100) packageName?: string;
+  @IsOptional() @IsString() @Matches(/^\d{1,8}(\.\d{1,2})?$/) amount?: string;
 }
 
 /** 核销结果登记 */
@@ -30,7 +33,7 @@ export class VerifyExternalDto {
   /** verified 时可关联洗护订单 ID */
   @IsOptional()
   @IsString()
-  @Length(1, 64)
+  @Length(1, 100)
   orderId?: string;
 }
 

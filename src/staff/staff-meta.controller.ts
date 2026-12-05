@@ -1,5 +1,6 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Req } from '@nestjs/common';
 import { createHash } from 'crypto';
+import { StaffService } from './staff.service';
 import { GARMENT_CATEGORIES, GARMENT_FLOW_ENABLED, ORDER_STATUS_TABS, ORDER_STATUS_TEXT, ORDER_TYPES } from '../orders/order-meta';
 
 export interface StaffMeta {
@@ -34,8 +35,11 @@ export function getStaffMeta(): StaffMeta {
  */
 @Controller('staff/meta')
 export class StaffMetaController {
+  constructor(private readonly staff: StaffService) {}
+
   @Get()
-  meta() {
-    return getStaffMeta();
+  async meta(@Req() req: any) {
+    const members = (await this.staff.list()).filter(member => member.status === 'active').map(member => ({ id: member.id, name: member.name }));
+    return { ...getStaffMeta(), staffMembers: members };
   }
 }

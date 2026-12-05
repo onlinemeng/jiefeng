@@ -465,7 +465,7 @@
 
   <!-- 内容区 -->
   <main class="main" id="workspace" tabindex="-1">
-  <header class="workspace-bar"><div><span class="workspace-eyebrow">JIEFENG / STORE OPERATIONS</span><strong>门店工作台</strong></div><div class="workspace-actions"><button type="button" class="mini-btn workspace-sound-btn" id="orderSoundToggleBtn" onclick="toggleOrderAlertSound()" aria-pressed="false">提示音：关</button><span class="workspace-context" id="workspaceStoreLabel">洁丰洗衣 · 望京店</span><button type="button" class="mini-btn workspace-mobile-key" id="mobileChangeKeyBtn" onclick="changeKey()">更换密钥</button></div></header>
+  <header class="workspace-bar"><div><span class="workspace-eyebrow">JIEFENG / STORE OPERATIONS</span><strong>门店工作台</strong></div><div class="workspace-actions"><select id="staffActorSelect" aria-label="当前当班人" onchange="setStaffActor(this.value)"><option value="">店长</option></select><button type="button" class="mini-btn workspace-sound-btn" id="orderSoundToggleBtn" onclick="toggleOrderAlertSound()" aria-pressed="false">提示音：关</button><span class="workspace-context" id="workspaceStoreLabel">洁丰洗衣 · 望京店</span><button type="button" class="mini-btn workspace-mobile-key" id="mobileChangeKeyBtn" onclick="changeKey()">更换密钥</button></div></header>
   <div id="msg" class="msg" role="status" aria-live="polite" aria-atomic="true"></div>
   <!-- 统一确认 / 输入对话框容器（jfConfirm / jfPrompt 动态填充） -->
   <div id="jfDialogRoot" class="jf-dialog-root" hidden></div>
@@ -727,6 +727,15 @@ function init() {
   document.querySelector('.offline-order-card').addEventListener('toggle', persistOfflineDraft);
 }
 let keySaving = false;
+function renderActorPicker(members = []) {
+  const select = document.getElementById('staffActorSelect'); if (!select) return;
+  const saved = localStorage.getItem('jf_staff_actor') || '';
+  select.replaceChildren(new Option('店长', ''), ...members.map(member => new Option(member.name, member.name)));
+  select.value = members.some(member => member.name === saved) ? saved : '';
+}
+function setStaffActor(name) {
+  if (name) localStorage.setItem('jf_staff_actor', name); else localStorage.removeItem('jf_staff_actor');
+}
 async function saveKey() {
   if (keySaving) return;
   const k = document.getElementById('staffKey').value.trim();
@@ -742,6 +751,7 @@ async function saveKey() {
       document.getElementById('staffKey')?.focus();
       return;
     }
+    if (Array.isArray(data.staffMembers)) renderActorPicker(data.staffMembers);
     localStorage.setItem('jf_staff_key', k);
     await Promise.allSettled([
       applyStaffMeta(data),
@@ -910,6 +920,7 @@ async function applyStaffMeta(prefetchedMeta) {
       if (!response.ok) return;
       meta = await response.json();
     }
+    if (Array.isArray(meta.staffMembers)) renderActorPicker(meta.staffMembers);
     const types = Array.isArray(meta.orderTypes) ? meta.orderTypes : [];
     const categories = Array.isArray(meta.garmentCategories) ? meta.garmentCategories : [];
     if (types.length && types.every(t => t && typeof t.value === 'string' && typeof t.label === 'string')) {
@@ -947,7 +958,7 @@ function switchTab(name) {
   if (name === 'stats') loadStats();
   if (name === 'finance') loadFinanceTab();
   if (name === 'member') {
-    loadPointsRule(); loadMemberLevels(); loadCustomerTags(); loadOnlineMembers(1);
+    loadPointsRule(); loadMemberLevels(); loadCustomerTags(); loadOnlineMembers(1); loadOperationsRules();
     let ws = 'online'; try { ws = sessionStorage.getItem('jf_member_workspace') || 'online'; } catch (e) {}
     if (ws === 'offline' && typeof profilesView !== 'undefined' && profilesView.phase === 'idle') searchCustomerProfiles();
   }
@@ -1070,8 +1081,17 @@ function toast(text, ok) {
   setTimeout(() => { m.className = 'msg'; }, 3000);
 }
 function headers() {
-  return { 'x-staff-key': localStorage.getItem('jf_staff_key') || '' };
+  const actor = localStorage.getItem('jf_staff_actor') || '';
+  return { 'x-staff-key': localStorage.getItem('jf_staff_key') || '', 'x-staff-actor': actor ? btoa(unescape(encodeURIComponent(actor))) : '' };
 }
+window.addEventListener('message', async event => {
+  if (event.origin !== location.origin || event.data?.type !== 'jf-labels-printed' || !Array.isArray(event.data.ids)) return;
+  try {
+    const res = await fetch(`${API}/staff/garments/labels/printed`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: event.data.ids }) });
+    const data = await res.json(); if (!res.ok) throw new Error(data.message || '标记失败');
+    await loadGarments(currentOrder?.id); toast('水洗唛已标记打印', true);
+  } catch (e) { toast(e.message || '打印状态更新失败', false); }
+});
 
 /** 输入以 JFQ1. 开头视为顾客小程序动态二维码载荷（扫码枪录入），否则按券码查询 */
 function isQrPayload(text) {
@@ -1342,11 +1362,23 @@ function printGarmentLabels(garments) {
     .wash-label-desc{height:3.2mm;font-size:5.8pt;line-height:3.2mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wash-label-barcode{display:block;width:46mm;height:7.2mm;flex:none}
     .wash-label-no{text-align:center;font:700 7pt/3.4mm "Courier New",monospace;letter-spacing:.15mm;white-space:nowrap}.wash-label footer{display:flex;justify-content:space-between;gap:2mm;margin-top:auto;font-size:5.2pt;line-height:2.8mm;white-space:nowrap;overflow:hidden}.wash-label footer span{overflow:hidden;text-overflow:ellipsis}
     @page{size:50mm 30mm;margin:0}@media print{body{background:#fff}.print-tools{display:none}.wash-label{margin:0;border:0}}
-  </style></head><body><div class="print-tools"><button onclick="window.print()">开始打印</button><button onclick="window.close()">关闭</button><div>纸张 50×30mm · 缩放 100% · 关闭页眉页脚</div></div>${labels}</body></html>`);
+  </style></head><body><div class="print-tools"><button onclick="window.print();setTimeout(()=>window.opener?.postMessage({type:'jf-labels-printed',ids:${JSON.stringify(rows.map(g => g.id))}},location.origin),400)">开始打印</button><button onclick="window.close()">关闭</button><div>纸张 50×30mm · 缩放 100% · 关闭页眉页脚</div></div>${labels}</body></html>`);
   printWindow.document.close();
   printWindow.focus();
   setTimeout(() => { if (!printWindow.closed) printWindow.print(); }, 150);
 }
+function printCustomerReceipt(order) {
+  if (!order || !Array.isArray(order.items)) return toast('订单明细尚未加载', false);
+  const width = window.prompt('选择小票纸宽：58 或 80 毫米', '58');
+  if (!['58', '80'].includes(String(width || ''))) return;
+  const customer = order.customer || {};
+  const rows = order.items.map(item => `<tr><td>${esc(item.nameSnap || item.name || '洗护项目')} × ${Number(item.qty || 1)}</td><td>¥${((Number(item.priceSnapFen || 0) * Number(item.qty || 1)) / 100).toFixed(2)}</td></tr>`).join('');
+  const barcode = code39Svg(order.orderNo);
+  const printWindow = window.open('', '_blank', 'width=480,height=720'); if (!printWindow) return toast('浏览器拦截了打印窗口，请允许弹出窗口后重试', false);
+  printWindow.document.write(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>收衣凭证 ${esc(order.orderNo)}</title><style>*{box-sizing:border-box}body{width:${width}mm;margin:0 auto;padding:4mm;font:12px/1.5 Arial,"Microsoft YaHei",sans-serif;color:#111}.tools{text-align:center;margin-bottom:6mm}h2{text-align:center;font-size:18px;margin:2mm 0}table{width:100%;border-collapse:collapse}td{padding:2mm 0;border-bottom:1px dashed #aaa}td:last-child{text-align:right;white-space:nowrap}.total{font-weight:bold;text-align:right;margin-top:3mm}.barcode{height:14mm;width:100%}@page{size:${width}mm auto;margin:0}@media print{.tools{display:none}}</style><div class="tools"><button onclick="window.print()">打印</button><button onclick="window.close()">关闭</button></div><h2>洁丰洗衣 · 收衣凭证</h2><div>订单：${esc(order.orderNo)}</div><div>顾客：${esc(customer.nickname || '顾客')} · ${esc(customer.phone || '')}</div><div>时间：${esc(String(order.createdAt || '').slice(0,16).replace('T',' '))}</div><table>${rows}</table><div>取送：${order.pickupType === 'home' ? '上门取送' : '到店自送'} ${order.etaText ? `· ${esc(order.etaText)}` : ''}</div><div>实收：¥${(Number(order.paidFen || 0) / 100).toFixed(2)} · 余额：${(Number(order.balanceFen || 0) / 100).toFixed(2)}</div><div>备注：${esc(order.staffNote || order.remark || '无')}</div>${barcode}<div style="text-align:center">${esc(order.orderNo)}</div></html>`);
+  printWindow.document.close(); printWindow.focus(); setTimeout(() => printWindow.print(), 150);
+}
+window.printCustomerReceipt = printCustomerReceipt;
 
 function garmentDraftKey(orderId) { return GARMENT_DRAFT_PREFIX + orderId; }
 /** 建档录入表单的视图状态，供 React（staff-ui/garment-form.jsx）渲染；rows 同时是草稿持久化与提交的数据来源。 */
@@ -1772,6 +1804,22 @@ async function searchOfflineCustomers() {
     if (seq === offlineProfileSearchSeq) publishOfflineForm({ search: { phase: 'error', profiles: [], message: e.message || '档案查询失败' } });
   }
 }
+async function createOfflineProfileInline() {
+  const name = document.getElementById('offlineNewCustomerName')?.value.trim() || '';
+  const phone = document.getElementById('offlineNewCustomerPhone')?.value.trim() || '';
+  if (!name || !/^1\d{10}$/.test(phone)) return toast('请填写称呼和有效的11位手机号', false);
+  if (!document.getElementById('offlineNewCustomerConsent')?.checked) return toast('请先确认顾客同意建立档案', false);
+  try {
+    const res = await fetch(`${API}/staff/customers`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ name, phone, consentConfirmed: true }) });
+    const profile = await res.json(); if (!res.ok) throw new Error(Array.isArray(profile.message) ? profile.message[0] : profile.message || '建档失败');
+    offlineProfiles = [profile]; selectedOfflineProfile = profile;
+    publishOfflineForm({ profileSelected: true, selectedText: `已新建并选择：${profile.name} · ${profile.phone}`, search: { phase: 'idle', profiles: [] } });
+    toast('线下顾客档案已创建并关联', true);
+  } catch (e) {
+    toast(e.message || '建档失败；若手机号已建档，请先重新查询后选择', false);
+  }
+}
+window.createOfflineProfileInline = createOfflineProfileInline;
 function selectOfflineProfile(index) {
   if (offlineRequestKey) return toast('失败请求草稿已锁定，请保持内容不变重试或显式放弃草稿。', false);
   selectedOfflineProfile = offlineProfiles[index];
@@ -1917,7 +1965,10 @@ async function createOfflineOrder() {
   publishOfflineForm({ creating: true, hasKey: true });
   lockOfflineDraft(true); persistOfflineDraft();
   try {
-    const order = await offlineRequest('/staff/orders/offline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const quickPay = document.getElementById('offlineQuickPay')?.checked === true;
+    const endpoint = quickPay ? '/staff/orders/offline/quick-pay' : '/staff/orders/offline';
+    if (quickPay) payload.payment = { channel: document.getElementById('offlineQuickPayChannel')?.value || 'cash', note: '柜台建单时收款' };
+    const order = await offlineRequest(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     refreshOrderBadges({ silent: true });
     offlineRequestKey = null; offlineRequestPayload = null; localStorage.removeItem(OFFLINE_DRAFT_KEY);
     selectedOfflineProfile = null; offlineAddressRows = [];
@@ -1927,7 +1978,7 @@ async function createOfflineOrder() {
       fields: { offlineCustomerQuery: '', offlineRemark: '', offlineDeliveryFen: '5', offlineContact: '', offlinePhone: '', offlineRegion: '', offlineDetail: '' },
       items: OFFLINE_EMPTY_ITEMS(), pickupType: 'store', slot: '',
     });
-    setOfflineHint(`已创建 ${order.orderNo}，当前待支付。顾客实际付款后，再在订单详情登记收款。`);
+    setOfflineHint(`已创建 ${order.orderNo}，${order.payStatus === 'paid' ? '收款已登记' : '当前待支付'}`);
     renderOfflineSlotPicker(); updateOfflineTotal();
     await loadOrderList(); await loadOrder(order.id || order.orderNo);
   } catch (e) {
@@ -2550,6 +2601,7 @@ let memberLevels = [];
 let rulesView = {
   levelPhase: 'loading', levelMessage: '', levels: null, levelEdits: {},
   pointsRuleText: '', prYuan: '', prPoints: '',
+  operationsRules: null, operationsEdits: {}, operationsPhase: 'loading', operationsMessage: '',
   tagInput: '', tagError: '', tagGroups: null,
 };
 function publishRules(patch = {}) {
@@ -2557,6 +2609,16 @@ function publishRules(patch = {}) {
   window.dispatchEvent(new CustomEvent('jf:member-rules', { detail: rulesView }));
 }
 function updateRulesField(id, value) { publishRules({ [id]: value }); }
+window.updateOperationsRule = (group, key, value) => { const edits = { ...rulesView.operationsEdits }; edits[group === 'tier' ? `tier:${key}` : `${group}:${key}`] = value; publishRules({ operationsEdits: edits }); };
+async function loadOperationsRules() {
+  publishRules({ operationsPhase: 'loading' });
+  try { const res = await fetch(`${API}/staff/marketing/operations-rules`, { headers: headers() }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '加载运营规则失败'); publishRules({ operationsRules: data, operationsEdits: {}, operationsPhase: 'ready', operationsMessage: '' }); } catch (e) { publishRules({ operationsPhase: 'error', operationsMessage: e.message || '加载运营规则失败' }); }
+}
+window.saveOperationsRules = async () => {
+  const source = rulesView.operationsRules; if (!source) return; const edits = rulesView.operationsEdits || {};
+  const body = { storedTiers: source.storedTiers.map((tier, index) => ({ amountFen: Math.round(Number(edits[`tier:${index}:amountFen`] ?? tier.amountFen / 100) * 100), bonusFen: Math.round(Number(edits[`tier:${index}:bonusFen`] ?? tier.bonusFen / 100) * 100) })), welcomeCoupon: { enabled: edits['welcomeCoupon:enabled'] ?? source.welcomeCoupon.enabled, amountFen: Math.round(Number(edits['welcomeCoupon:amountFen'] ?? source.welcomeCoupon.amountFen / 100) * 100), thresholdFen: Math.round(Number(edits['welcomeCoupon:thresholdFen'] ?? source.welcomeCoupon.thresholdFen / 100) * 100), validDays: Number(edits['welcomeCoupon:validDays'] ?? source.welcomeCoupon.validDays) }, delivery: { singleFen: Math.round(Number(edits['delivery:singleFen'] ?? source.delivery.singleFen / 100) * 100), roundTripFen: Math.round(Number(edits['delivery:roundTripFen'] ?? source.delivery.roundTripFen / 100) * 100), freeThresholdFen: Math.round(Number(edits['delivery:freeThresholdFen'] ?? source.delivery.freeThresholdFen / 100) * 100) } };
+  try { const res = await fetch(`${API}/staff/marketing/operations-rules`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || '保存失败'); publishRules({ operationsRules: data, operationsEdits: {}, operationsMessage: '规则已保存并立即生效' }); toast('门店运营规则已保存', true); } catch (e) { publishRules({ operationsMessage: e.message || '保存失败' }); }
+};
 const LEVEL_FIELDS = [
   ['pointsMultiplier', '积分倍率'],
   ['freePickup', '免费取送'], ['priority', '优先洗护'],
@@ -3448,12 +3510,13 @@ async function registerExt() {
     const res = await fetch(`${API}/staff/external-coupons`, {
       method: 'POST',
       headers: { ...headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ platform, code })
+      body: JSON.stringify({ platform, code, packageName: document.getElementById('extPackageName')?.value.trim() || undefined, amount: document.getElementById('extAmount')?.value || undefined })
     });
     const data = await res.json();
     if (!res.ok) return toast(Array.isArray(data.message) ? data.message[0] : (data.message || '登记失败'), false);
     toast(`已登记：${data.platformText} ${data.codeMasked}，请去平台商户端核销`, true);
     document.getElementById('extCode').value = '';
+    document.getElementById('extPackageName').value = ''; document.getElementById('extAmount').value = '';
     if (extView.listOpen) loadExtList();
   } catch (e) {
     toast('网络异常', false);
@@ -3470,25 +3533,38 @@ async function toggleExtList() {
 
 async function loadExtList() {
   try {
-    const res = await fetch(`${API}/staff/external-coupons`, { headers: headers() });
+    const status = document.getElementById('extStatusFilter')?.value || 'pending,exception';
+    const platform = document.getElementById('extPlatformFilter')?.value || '';
+    const params = new URLSearchParams(); if (status && status !== 'all') params.set('status', status.includes(',') ? '' : status); if (platform) params.set('platform', platform);
+    const res = await fetch(`${API}/staff/external-coupons?${params}`, { headers: headers() });
     const data = await res.json();
     if (!res.ok) return toast(data.message || '查询失败', false);
     publishExt({ listOpen: true, rows: data.map(r => ({
       id: r.id, platformText: r.platformText, codeMasked: r.codeMasked,
       statusClass: EXT_STATUS_CLS[r.status] || '', statusText: r.statusText,
-      meta: `登记 ${(r.createdAt || '').slice(0, 16).replace('T', ' ')}` + (r.orderId ? ` · 关联订单 ${r.orderId}` : '') + (r.exceptionReason ? ` · 原因：${r.exceptionReason}` : ''),
+      meta: `套餐 ${r.packageName || '未填写'} · ¥${(Number(r.amountFen || 0) / 100).toFixed(2)} · 登记 ${(r.createdAt || '').slice(0, 16).replace('T', ' ')}` + (r.orderId ? ` · 关联订单 ${r.orderNo || r.orderId}` : '') + (r.exceptionReason ? ` · 原因：${r.exceptionReason}` : ''),
       ops: r.status === 'pending' ? 'pending' : r.status === 'exception' ? 'exception' : ''
     })) });
   } catch (e) {
     toast('网络异常', false);
   }
 }
+async function exportExtCsv() {
+  try {
+    const status = document.getElementById('extStatusFilter')?.value || ''; const platform = document.getElementById('extPlatformFilter')?.value || '';
+    const params = new URLSearchParams(); if (status && status !== 'all') params.set('status', status); if (platform) params.set('platform', platform);
+    const res = await fetch(`${API}/staff/external-coupons?${params}`, { headers: headers() }); const rows = await res.json(); if (!res.ok) throw new Error(rows.message || '导出失败');
+    const cells = [['平台','券码','套餐','金额元','状态','订单号','登记时间'], ...rows.map(r => [r.platformText,r.codeMasked,r.packageName || '',(r.amountFen/100).toFixed(2),r.statusText,r.orderNo || r.orderId || '',r.createdAt])];
+    const csv = '\uFEFF' + cells.map(row => row.map(value => `"${String(value ?? '').replaceAll('"','""')}"`).join(',')).join('\r\n'); const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); link.download = '外部券对账.csv'; link.click(); URL.revokeObjectURL(link.href);
+  } catch (e) { toast(e.message || '导出失败', false); }
+}
+window.exportExtCsv = exportExtCsv;
 
 async function verifyExt(id, result) {
   let orderId;
   if (result === 'verified') {
     if (!await jfConfirm('请确认已在美团/抖音商户端完成核销。是否关联洗护订单？')) return;
-    orderId = (await jfPrompt('关联的洗护订单 ID（可留空）', { placeholder: '订单 ID，可留空' })) || undefined;
+    orderId = (await jfPrompt('关联的洗护订单号（可留空）', { placeholder: 'JF开头订单号，可留空' })) || undefined;
     if (orderId) orderId = orderId.trim() || undefined;
   } else if (!await jfConfirm('确认拒绝该券？（如平台验券失败/券已使用）')) {
     return;
