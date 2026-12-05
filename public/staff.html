@@ -456,7 +456,7 @@
 <div class="layout locked" id="layout">
   <!-- 侧边导航 -->
   <aside class="sidebar">
-    <div class="logo">洁丰洗衣<span>门店工作台 · 望京店</span></div>
+    <div class="logo" id="sidebarLogo"><b id="sidebarBrandName" style="font-weight:inherit">洁丰洗衣</b><span id="sidebarStoreSub">门店工作台 · 望京店</span></div>
     <nav class="tab-bar hidden" id="tabBar" aria-label="后台功能导航"><div id="staffNavigationMount"></div></nav>
     <div class="sidebar-foot hidden" id="keyOps">
       <button type="button" class="change-key" onclick="changeKey()">更换门店密钥</button>
@@ -465,7 +465,7 @@
 
   <!-- 内容区 -->
   <main class="main" id="workspace" tabindex="-1">
-  <header class="workspace-bar"><div><span class="workspace-eyebrow">JIEFENG / STORE OPERATIONS</span><strong>门店工作台</strong></div><span class="workspace-context">洁丰洗衣 · 望京店</span></header>
+  <header class="workspace-bar"><div><span class="workspace-eyebrow">JIEFENG / STORE OPERATIONS</span><strong>门店工作台</strong></div><div class="workspace-actions"><button type="button" class="mini-btn workspace-sound-btn" id="orderSoundToggleBtn" onclick="toggleOrderAlertSound()" aria-pressed="false">提示音：关</button><span class="workspace-context" id="workspaceStoreLabel">洁丰洗衣 · 望京店</span><button type="button" class="mini-btn workspace-mobile-key" id="mobileChangeKeyBtn" onclick="changeKey()">更换密钥</button></div></header>
   <div id="msg" class="msg" role="status" aria-live="polite" aria-atomic="true"></div>
   <!-- 统一确认 / 输入对话框容器（jfConfirm / jfPrompt 动态填充） -->
   <div id="jfDialogRoot" class="jf-dialog-root" hidden></div>
@@ -473,8 +473,8 @@
   <!-- 密钥设置 -->
   <div class="card" id="keyCard">
     <label for="staffKey">门店密钥（向管理员索取）</label>
-    <input id="staffKey" type="password" placeholder="输入门店密钥" autocomplete="off">
-    <button class="btn-primary" onclick="saveKey()">保存并进入工作台</button>
+    <input id="staffKey" type="password" placeholder="输入门店密钥" autocomplete="off" onkeydown="if(event.key==='Enter')saveKey()">
+    <button class="btn-primary" id="saveKeyBtn" onclick="saveKey()">保存并进入工作台</button>
   </div>
 
   <!-- 页签：团购券核销 -->
@@ -645,7 +645,19 @@
     </div>
 
     <div class="card">
-      <div class="sec-title">近 7 日趋势</div>
+      <div class="sec-title">车间履约积压漏斗（点击状态直达订单队列）</div>
+      <div id="statusFunnel"></div>
+    </div>
+
+    <div class="card">
+      <div class="stats-card-head">
+        <div class="sec-title" id="trendTitle" style="margin-bottom:0">近 7 日趋势</div>
+        <div class="stats-days-group" role="group" aria-label="趋势统计周期">
+          <button type="button" class="mini-btn stats-days-btn active" data-stats-days="7" onclick="setStatsTrendDays(7)">近 7 天</button>
+          <button type="button" class="mini-btn stats-days-btn" data-stats-days="14" onclick="setStatsTrendDays(14)">近 14 天</button>
+          <button type="button" class="mini-btn stats-days-btn" data-stats-days="30" onclick="setStatsTrendDays(30)">近 30 天</button>
+        </div>
+      </div>
       <div id="trendChart" class="trend-chart"></div>
     </div>
 
@@ -706,41 +718,198 @@ function publishRedeem(patch = {}) { redeemView = { ...redeemView, ...patch }; w
 function init() {
   let workspace = 'online'; try { workspace = sessionStorage.getItem('jf_member_workspace') || 'online'; } catch (e) {}
   switchMemberWorkspace(workspace);
+  syncSoundToggleButton();
   renderOfflineSlotPicker();
   restoreOfflineDraft();
-  if (localStorage.getItem('jf_staff_key')) showWork();
+  if (localStorage.getItem('jf_staff_key')) showWork(false);
   document.querySelector('.offline-order-card').addEventListener('input', persistOfflineDraft);
   document.querySelector('.offline-order-card').addEventListener('change', persistOfflineDraft);
   document.querySelector('.offline-order-card').addEventListener('toggle', persistOfflineDraft);
 }
-function saveKey() {
+let keySaving = false;
+async function saveKey() {
+  if (keySaving) return;
   const k = document.getElementById('staffKey').value.trim();
   if (!k) return toast('请输入门店密钥', false);
-  localStorage.setItem('jf_staff_key', k);
-  showWork();
+  keySaving = true;
+  const btn = document.getElementById('saveKeyBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '正在验证密钥…'; }
+  try {
+    const res = await fetch(`${API}/staff/meta`, { headers: { 'x-staff-key': k } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(data.message || '门店密钥无效，请核对后重试', false);
+      document.getElementById('staffKey')?.focus();
+      return;
+    }
+    localStorage.setItem('jf_staff_key', k);
+    await Promise.allSettled([
+      applyStaffMeta(data),
+      loadBrandHeader(),
+      refreshOrderBadges({ silent: true }),
+    ]);
+    showWork(true);
+  } catch (e) {
+    toast('网络异常，无法验证门店密钥', false);
+  } finally {
+    keySaving = false;
+    if (btn) { btn.disabled = false; btn.textContent = '保存并进入工作台'; }
+  }
+}
+function lockWork(reason) {
+  localStorage.removeItem('jf_staff_key');
+  stopOrderBadgePolling();
+  document.getElementById('layout').classList.add('locked');
+  document.getElementById('keyCard').classList.remove('hidden');
+  document.getElementById('tabBar').classList.add('hidden');
+  document.getElementById('keyOps').classList.add('hidden');
+  const keyInput = document.getElementById('staffKey');
+  if (keyInput) { keyInput.value = ''; keyInput.focus(); }
+  if (reason) toast(reason, false);
 }
 function changeKey() {
   localStorage.removeItem('jf_staff_key');
+  stopOrderBadgePolling();
   location.reload();
 }
-function showWork() {
+function showWork(prefetched = false) {
   document.getElementById('layout').classList.remove('locked');
   document.getElementById('keyCard').classList.add('hidden');
   document.getElementById('tabBar').classList.remove('hidden');
   document.getElementById('keyOps').classList.remove('hidden');
-  applyStaffMeta();
+  if (!prefetched) {
+    applyStaffMeta();
+    loadBrandHeader();
+    refreshOrderBadges({ silent: true });
+  }
+  startOrderBadgePolling();
   switchTab(hasOfflineDraft() ? 'order' : 'redeem');
   // #code 由 React 渲染；init 在模块脚本挂载前执行时节点还不存在，此时由 redeem.jsx 挂载后补聚焦。
   const codeInput = document.getElementById('code');
   if (codeInput) codeInput.focus();
 }
 
-/** 门店字典（订单类型 / 衣物品类）以服务端 src/orders/order-meta.ts 为唯一真源；页面里的静态 option 只是首屏兜底，解锁后按接口对齐。失败则保留静态值。 */
-async function applyStaffMeta() {
+function syncBrandHeader(brand) {
+  if (!brand || typeof brand !== 'object') return;
+  const name = String(brand.name || '').trim() || '洁丰洗衣';
+  const store = String(brand.store || '').trim() || '望京店';
+  const brandEl = document.getElementById('sidebarBrandName');
+  const subEl = document.getElementById('sidebarStoreSub');
+  const topEl = document.getElementById('workspaceStoreLabel');
+  if (brandEl) brandEl.textContent = name;
+  if (subEl) subEl.textContent = `门店工作台 · ${store}`;
+  if (topEl) topEl.textContent = `${name} · ${store}`;
+  document.title = `${name} · 门店工作台`;
+}
+
+async function loadBrandHeader() {
   try {
-    const response = await fetch(`${API}/staff/meta`, { headers: headers() });
-    if (!response.ok) return;
-    const meta = await response.json();
+    const res = await fetch(`${API}/content/home`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.payload && data.payload.brand) syncBrandHeader(data.payload.brand);
+  } catch (e) { /* 品牌头部对齐失败不阻断工作台 */ }
+}
+
+/* ---------- 待办订单角标与新单声音提醒 ---------- */
+let orderBadgeView = { pendingPay: 0, pendingPickup: 0, exception: 0, pendingDelivery: 0, totalTodo: 0 };
+let orderBadgeTimer = null;
+let orderBadgeInitialized = false;
+function publishOrderBadges(patch = {}) {
+  orderBadgeView = { ...orderBadgeView, ...patch };
+  window.dispatchEvent(new CustomEvent('jf:order-badges', { detail: orderBadgeView }));
+}
+function isOrderAlertSoundEnabled() {
+  try { return localStorage.getItem('jf_order_sound') === '1'; } catch (e) { return false; }
+}
+function syncSoundToggleButton() {
+  const btn = document.getElementById('orderSoundToggleBtn');
+  if (!btn) return;
+  const on = isOrderAlertSoundEnabled();
+  btn.setAttribute('aria-pressed', String(on));
+  btn.classList.toggle('ok', on);
+  btn.textContent = on ? '提示音：开' : '提示音：关';
+}
+function playOrderAlertChime() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const now = ctx.currentTime;
+    [[880, 0, 0.14], [1174.66, 0.16, 0.22]].forEach(([freq, start, dur]) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + start);
+      gain.gain.setValueAtTime(0.001, now + start);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + start);
+      osc.stop(now + start + dur + 0.02);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 600);
+  } catch (e) { /* 浏览器自动播放受限时静默降级 */ }
+}
+function toggleOrderAlertSound() {
+  const next = !isOrderAlertSoundEnabled();
+  try { localStorage.setItem('jf_order_sound', next ? '1' : '0'); } catch (e) {}
+  syncSoundToggleButton();
+  if (next) {
+    playOrderAlertChime();
+    toast('已开启新订单与异常单提示音（每 45 秒自动巡检）', true);
+  } else {
+    toast('已关闭新订单提示音', true);
+  }
+}
+async function refreshOrderBadges(options = {}) {
+  if (!localStorage.getItem('jf_staff_key')) return;
+  try {
+    const res = await fetch(`${API}/staff/stats/badges`, { headers: headers() });
+    if (!res.ok) return;
+    const next = await res.json();
+    const prevPickup = orderBadgeView.pendingPickup || 0;
+    const prevExc = orderBadgeView.exception || 0;
+    const hasNewUrgent = orderBadgeInitialized && !options.silent && ((next.pendingPickup || 0) > prevPickup || (next.exception || 0) > prevExc);
+    orderBadgeInitialized = true;
+    publishOrderBadges({
+      pendingPay: Number(next.pendingPay) || 0,
+      pendingPickup: Number(next.pendingPickup) || 0,
+      exception: Number(next.exception) || 0,
+      pendingDelivery: Number(next.pendingDelivery) || 0,
+      totalTodo: Number(next.totalTodo) || 0,
+    });
+    if (hasNewUrgent) {
+      if (isOrderAlertSoundEnabled()) playOrderAlertChime();
+      toast(`待办提醒：待取衣 ${next.pendingPickup || 0} 笔 · 异常 ${next.exception || 0} 笔`, true);
+    }
+  } catch (e) { /* 轻量角标轮询失败不打断界面 */ }
+}
+function startOrderBadgePolling() {
+  stopOrderBadgePolling();
+  orderBadgeTimer = setInterval(() => {
+    if (document.visibilityState === 'hidden') return;
+    refreshOrderBadges({ silent: false });
+  }, 45000);
+}
+function stopOrderBadgePolling() {
+  if (orderBadgeTimer) { clearInterval(orderBadgeTimer); orderBadgeTimer = null; }
+}
+
+/** 门店字典（订单类型 / 衣物品类）以服务端 src/orders/order-meta.ts 为唯一真源；页面里的静态 option 只是首屏兜底，解锁后按接口对齐。失败则保留静态值。 */
+async function applyStaffMeta(prefetchedMeta) {
+  try {
+    let meta = prefetchedMeta;
+    if (!meta) {
+      const response = await fetch(`${API}/staff/meta`, { headers: headers() });
+      if (response.status === 401 || response.status === 403) {
+        lockWork('门店密钥已失效或不正确，请重新输入');
+        return;
+      }
+      if (!response.ok) return;
+      meta = await response.json();
+    }
     const types = Array.isArray(meta.orderTypes) ? meta.orderTypes : [];
     const categories = Array.isArray(meta.garmentCategories) ? meta.garmentCategories : [];
     if (types.length && types.every(t => t && typeof t.value === 'string' && typeof t.label === 'string')) {
@@ -1415,6 +1584,7 @@ async function advanceOrder(status, statusText) {
   try {
     const data = await offlineRequest(`/staff/orders/${encodeURIComponent(orderId)}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) });
     toast(`已转为：${data.statusText}`, true);
+    refreshOrderBadges({ silent: true });
     if (currentOrder?.id === orderId) await loadOrder(orderId);
   } catch (e) { toast(e.message || '网络异常', false); }
   finally { orderActionBusy = false; }
@@ -1446,6 +1616,7 @@ async function payStaffOrderBalance(orderId) {
   try {
     await offlineRequest(`/staff/orders/${encodeURIComponent(orderId)}/pay-balance`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     toast('会员余额支付成功', true);
+    refreshOrderBadges({ silent: true });
     if (currentOrder?.id === orderId) await loadOrder(orderId);
   } catch (e) {
     toast(e.message || '支付结果未确认，请刷新订单状态', false);
@@ -1470,6 +1641,7 @@ async function recordOfflinePayment() {
   try {
     await offlineRequest(`/staff/orders/${encodeURIComponent(orderId)}/offline-payment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel, amountFen, note }) });
     toast('线下收款已登记', true);
+    refreshOrderBadges({ silent: true });
     if (currentOrder?.id === orderId) await loadOrder(orderId);
   } catch (e) { toast(e.message || '收款登记失败', false); }
   finally { orderActionBusy = false; button.disabled = false; button.textContent = '确认已收款'; }
@@ -1496,6 +1668,7 @@ async function refundOrder() {
     const data = await res.json();
     if (!res.ok) return toast(data.message || '退款失败', false);
     toast('退款已登记', true);
+    refreshOrderBadges({ silent: true });
     if (currentOrder?.id === orderId) await loadOrder(orderId);
   } catch (e) {
     toast('网络异常', false);
@@ -1745,6 +1918,7 @@ async function createOfflineOrder() {
   lockOfflineDraft(true); persistOfflineDraft();
   try {
     const order = await offlineRequest('/staff/orders/offline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    refreshOrderBadges({ silent: true });
     offlineRequestKey = null; offlineRequestPayload = null; localStorage.removeItem(OFFLINE_DRAFT_KEY);
     selectedOfflineProfile = null; offlineAddressRows = [];
     publishOfflineForm({
@@ -1930,6 +2104,7 @@ async function bulkAdvanceOrders() {
   publishOrderBulk({ busy: false });
   selectedOrderIds.clear();
   await loadOrderList();
+  refreshOrderBadges({ silent: true });
   if (failed.length) toast(`批量完成：成功 ${success} 笔，失败 ${failed.length} 笔。${failed.slice(0, 3).map(r => r.orderNo + '：' + r.reason).join('；')}`, false);
   else toast(`已成功流转 ${success} 笔订单至「${targetText}」`, true);
 }
@@ -1986,11 +2161,55 @@ const CATALOG_GROUP_STATUS = { on: '已上架', off: '已下架', soldout: '已�
 // 团购 { id, icon, name, statusClass, statusText, hot, meta1, meta2, rule }，icon = { img } 或 { text }）；error 加载失败文案；
 // form = '' / 'productForm' / 'groupForm'（编辑区显示，每次 showCatalogForm 递增 formSeq 以便滚动）；productTitle / groupTitle 标题。
 // React（catalog.jsx）按 jf:catalog 渲染；表单控件非受控，经典 setProductForm / setGroupForm 按 id 写 .value。
-let catalogView = { type: 'product', phase: 'loading', rows: null, error: '', form: '', formSeq: 0, productTitle: '新增洗衣项目', groupTitle: '新增团购 / 套餐' };
+let catalogView = { type: 'product', phase: 'loading', rows: null, error: '', form: '', formSeq: 0, productTitle: '新增洗衣项目', groupTitle: '新增团购 / 套餐', category: '', query: '', productImgPreview: '', groupImgPreview: '' };
 function publishCatalog(patch = {}) { catalogView = { ...catalogView, ...patch }; window.dispatchEvent(new CustomEvent('jf:catalog', { detail: catalogView })); }
+
+function isCatalogImageUrl(value) {
+  const v = String(value || '').trim();
+  return /^https?:\/\//.test(v) || v.indexOf('/uploads/') === 0 || v.indexOf('data:image/') === 0;
+}
+
+function previewCatalogImage(kind, rawValue) {
+  const url = isCatalogImageUrl(rawValue) ? String(rawValue).trim() : '';
+  if (kind === 'product') publishCatalog({ productImgPreview: url });
+  else publishCatalog({ groupImgPreview: url });
+}
+
+async function uploadCatalogImage(targetInputId, input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    input.disabled = true;
+    const res = await fetch(`${API}/staff/uploads`, { method: 'POST', headers: headers(), body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || '图片上传失败');
+    const targetEl = document.getElementById(targetInputId);
+    if (targetEl) targetEl.value = data.url;
+    previewCatalogImage(targetInputId === 'pImage' ? 'product' : 'group', data.url);
+    toast('商品图片已上传，点击保存后生效', true);
+  } catch (e) {
+    toast(e.message || '图片上传失败', false);
+  } finally {
+    input.disabled = false;
+    input.value = '';
+  }
+}
+
+function setCatalogCategory(cat) {
+  publishCatalog({ category: cat || '' });
+  if (catalogView.phase === 'ready') renderCatalogList();
+}
+
+function setCatalogQuery(query) {
+  publishCatalog({ query: String(query || '') });
+  if (catalogView.phase === 'ready') renderCatalogList();
+}
 
 function setCatalogType(type) {
   catalogType = type;
+  publishCatalog({ category: '', query: '' });
   cancelCatalogForm();
   loadCatalog();
 }
@@ -2011,8 +2230,15 @@ async function loadCatalog() {
 }
 
 function renderCatalogList() {
+  const q = (catalogView.query || '').trim().toLowerCase();
   if (catalogType === 'product') {
-    publishCatalog({ phase: 'ready', rows: catalogProducts.map(p => ({
+    const cat = catalogView.category || '';
+    const filtered = catalogProducts.filter(p => {
+      if (cat && p.category !== cat) return false;
+      if (q && !`${p.name || ''} ${p.desc || ''} ${p.category || ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    publishCatalog({ phase: 'ready', rows: filtered.map(p => ({
       id: p.id, icon: catalogIcon(p.image), name: p.name, on: p.status === 'on',
       statusText: CATALOG_PRODUCT_STATUS[p.status] || p.status,
       meta: `${p.category} · ${fen(p.priceFen)} · ${p.cycleText || '周期未设置'} · 排序 ${p.sort}`,
@@ -2020,7 +2246,11 @@ function renderCatalogList() {
     })) });
     return;
   }
-  publishCatalog({ phase: 'ready', rows: catalogGroups.map(g => ({
+  const filteredGroups = catalogGroups.filter(g => {
+    if (q && !`${g.name || ''} ${g.ruleText || ''}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  publishCatalog({ phase: 'ready', rows: filteredGroups.map(g => ({
     id: g.id, icon: catalogIcon(g.image), name: g.name,
     statusClass: g.status === 'on' && !g.soldout ? 'status-active' : 'status-used',
     statusText: CATALOG_GROUP_STATUS[g.status] || g.status, hot: !!g.hot,
@@ -2032,7 +2262,7 @@ function renderCatalogList() {
 
 function catalogIcon(image) {
   const value = String(image || '🧺');
-  if (/^https?:\/\//.test(value) || value.indexOf('/uploads/') === 0) return { img: value };
+  if (/^https?:\/\//.test(value) || value.indexOf('/uploads/') === 0 || value.indexOf('data:image/') === 0) return { img: value };
   return { text: value };
 }
 
@@ -2073,6 +2303,7 @@ function setProductForm(p) {
   document.getElementById('pCategory').value = p.category || '干洗';
   document.getElementById('pName').value = p.name || '';
   document.getElementById('pImage').value = p.image || '';
+  previewCatalogImage('product', p.image || '');
   document.getElementById('pPrice').value = p.priceFen === '' || p.priceFen == null ? '' : (p.priceFen / 100).toFixed(2);
   document.getElementById('pCycle').value = p.cycleText || '';
   document.getElementById('pSort').value = p.sort ?? '';
@@ -2087,6 +2318,7 @@ function setProductForm(p) {
 function setGroupForm(g) {
   document.getElementById('gName').value = g.name || '';
   document.getElementById('gImage').value = g.image || '';
+  previewCatalogImage('group', g.image || '');
   document.getElementById('gPrice').value = g.priceFen === '' || g.priceFen == null ? '' : (g.priceFen / 100).toFixed(2);
   document.getElementById('gOriginal').value = g.originalFen === '' || g.originalFen == null ? '' : (g.originalFen / 100).toFixed(2);
   document.getElementById('gPieces').value = g.pieces || 1;
@@ -2110,7 +2342,7 @@ function showCatalogForm(id) {
 function cancelCatalogForm() {
   editingProductId = '';
   editingGroupId = '';
-  publishCatalog({ form: '' });
+  publishCatalog({ form: '', productImgPreview: '', groupImgPreview: '' });
 }
 
 function readYuanFen(id, label, required) {
@@ -2282,7 +2514,7 @@ async function resolveUserId(key) {
 let memberQueryView = {
   memberKey: '', memberDays: '90', memberResult: '',
   storedKey: '', storedResult: null, storedAmount: '', storedNote: '',
-  prUserKey: '', pointsResult: null,
+  prUserKey: '', pointsResult: null, prAdjustMode: 'grant', prAdjustPoints: '', prAdjustRemark: '',
   flowKey: '', flowResult: null,
 };
 function publishMemberQuery(patch = {}) {
@@ -2656,15 +2888,22 @@ async function loadMemberDay() {
     if (!res.ok) throw new Error(d.message || '加载失败');
     document.getElementById('mdDay').value = d.day;
     document.getElementById('mdTitle').value = d.title;
+    const multEl = document.getElementById('mdMultiplier');
+    if (multEl) {
+      const inferred = d.pointsMultiplier != null ? String(d.pointsMultiplier) : (/双倍|2倍/.test(d.pointsText || '') ? '2' : '1');
+      multEl.value = ['1', '1.5', '2', '3'].includes(inferred) ? inferred : '2';
+    }
     document.getElementById('mdPoints').value = d.pointsText;
     document.getElementById('mdCoupon').value = d.couponText;
     document.getElementById('mdBlackGold').value = d.blackGoldText;
   } catch (e) { toast(e.message, false); }
 }
 async function saveMemberDay() {
+  const multEl = document.getElementById('mdMultiplier');
   const body = {
     day: Number(document.getElementById('mdDay').value),
     title: document.getElementById('mdTitle').value.trim(),
+    pointsMultiplier: multEl ? Number(multEl.value) || 1 : 2,
     pointsText: document.getElementById('mdPoints').value.trim(),
     couponText: document.getElementById('mdCoupon').value.trim(),
     blackGoldText: document.getElementById('mdBlackGold').value.trim()
@@ -2718,7 +2957,37 @@ async function savePointsRule() {
   }
 }
 
-/** 查询用户积分明细（时间/来源/变动值/关联订单/变动后积分） */
+let pointsAdjustBusy = false;
+async function submitPointsAdjust() {
+  if (pointsAdjustBusy) return;
+  const key = memberQueryView.prUserKey.trim();
+  if (!key) return toast('请先在上方输入订单号或用户ID', false);
+  const pts = Number(memberQueryView.prAdjustPoints);
+  if (!Number.isInteger(pts) || pts <= 0) return toast('请输入正整数积分数量', false);
+  const mode = memberQueryView.prAdjustMode === 'redeem' ? 'redeem' : 'grant';
+  const remark = (memberQueryView.prAdjustRemark || '').trim();
+  const actionLabel = mode === 'redeem' ? `扣减 ${pts} 积分（兑换消耗）` : `发放 +${pts} 积分`;
+  pointsAdjustBusy = true;
+  if (!await jfConfirm(`确认为该用户${actionLabel}？`)) { pointsAdjustBusy = false; return; }
+  try {
+    const uid = await resolveUserId(key);
+    const endpoint = mode === 'redeem' ? 'points/redeem' : 'points/add';
+    const res = await fetch(`${API}/staff/marketing/${endpoint}`, {
+      method: 'POST',
+      headers: { ...headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: uid, points: pts, remark: remark || undefined })
+    });
+    const data = await res.json();
+    if (!res.ok) return toast(Array.isArray(data.message) ? data.message[0] : (data.message || '积分变动失败'), false);
+    toast(mode === 'redeem' ? `已扣减 ${pts} 积分，当前剩余 ${data.points} 分` : `已发放 ${pts} 积分，当前共 ${data.points} 分`, true);
+    publishMemberQuery({ prAdjustPoints: '', prAdjustRemark: '' });
+    queryPointsRecords();
+  } catch (e) {
+    toast(e.message || '积分变动失败', false);
+  } finally {
+    pointsAdjustBusy = false;
+  }
+}
 async function queryPointsRecords() {
   const key = memberQueryView.prUserKey.trim();
   if (!key) return toast('请输入订单号或用户ID', false);
@@ -2988,6 +3257,7 @@ async function loadContent() {
     ctBanners = (payload.banners || []).map(b => ({ ...b, image: b.image || '' }));
     const brand = payload.brand || {};
     ctAvatar = brand.avatar || '';
+    syncBrandHeader(brand);
     document.getElementById('brandName').value = brand.name || '';
     document.getElementById('brandStore').value = brand.store || '';
     document.getElementById('brandHours').value = brand.openHours || '';
@@ -3272,21 +3542,39 @@ async function reopenExt(id) {
   }
 }
 /* ---------- 运营数据看板 ---------- */
-/** 数据看板趋势与热门商品的视图状态，供 React 重挂载后重新发布。 */
+/** 数据看板趋势、履约漏斗与热门商品的视图状态，供 React 重挂载后重新发布。 */
 let statsReportView = null;
+let statsTrendDays = 7;
 function publishStatsReport(report = statsReportView) {
   if (!report) return;
   statsReportView = report;
   window.dispatchEvent(new CustomEvent('jf:stats-report', { detail: report }));
 }
 
-async function loadStats() {
+function setStatsTrendDays(days) {
+  const n = [7, 14, 30].includes(Number(days)) ? Number(days) : 7;
+  statsTrendDays = n;
+  document.querySelectorAll('[data-stats-days]').forEach(btn => {
+    btn.classList.toggle('active', Number(btn.dataset.statsDays) === n);
+  });
+  const title = document.getElementById('trendTitle');
+  if (title) title.textContent = `近 ${n} 日趋势`;
+  loadStats(n);
+}
+
+function jumpToOrderStatus(status) {
+  switchTab('order');
+  if (typeof setOrderStatusFilter === 'function') setOrderStatusFilter(status || '');
+}
+
+async function loadStats(days = statsTrendDays) {
   try {
-    const res = await fetch(`${API}/staff/stats/dashboard`, { headers: headers() });
+    const query = days && Number(days) !== 7 ? `?days=${encodeURIComponent(days)}` : '';
+    const res = await fetch(`${API}/staff/stats/dashboard${query}`, { headers: headers() });
     const data = await res.json();
     if (!res.ok) return toast(data.message || '加载失败', false);
 
-    const { today, trend, topProducts } = data;
+    const { today, trend, topProducts, statusDist } = data;
     const sources = data.sourceBreakdown || {};
     document.getElementById('statsSourceBreakdown').textContent = `小程序：${sources.online?.orders || 0} 笔 · ${fen(sources.online?.revenueFen || 0)}；门店代录：${sources.offline?.orders || 0} 笔 · ${fen(sources.offline?.revenueFen || 0)}`;
     document.getElementById('statsScopeNote').textContent = data.sourceBreakdownNote || '按订单创建日期统计当前已支付洗护订单。';
@@ -3294,11 +3582,11 @@ async function loadStats() {
     // 今日数据卡
     document.getElementById('stOrders').textContent = today.totalOrders;
     document.getElementById('stRevenue').textContent = (today.totalRevenueFen / 100).toFixed(2);
-    document.getElementById('stAvg').textContent = (today.avgOrderValueFen / 100).toFixed(0);
+    document.getElementById('stAvg').textContent = (today.avgOrderValueFen / 100).toFixed(2);
     document.getElementById('stItems').textContent = today.totalItems;
 
-    // 趋势与热门商品由 React（staff-ui/stats-report.jsx）渲染。
-    publishStatsReport({ trend, topProducts });
+    // 趋势、履约漏斗与热门商品由 React（staff-ui/stats-report.jsx）渲染。
+    publishStatsReport({ trend, topProducts, statusDist: Array.isArray(statusDist) ? statusDist : [], trendDays: days });
 
   } catch (e) {
     toast('网络异常', false);

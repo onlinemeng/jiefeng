@@ -22,16 +22,39 @@ function useOrderStatus() {
 
 const changeStatus = status => callLegacy('setOrderStatusFilter', 'jf:order-status-change', status)
 
+function useOrderBadges() {
+  const [badges, setBadges] = React.useState({})
+  React.useEffect(() => {
+    const sync = event => { if (event?.detail) setBadges(event.detail) }
+    window.addEventListener('jf:order-badges', sync)
+    if (typeof window.publishOrderBadges === 'function') window.publishOrderBadges()
+    return () => window.removeEventListener('jf:order-badges', sync)
+  }, [])
+  return badges
+}
+
+const BADGE_FIELD_BY_STATUS = {
+  exception: 'exception',
+  pending_pay: 'pendingPay',
+  pending_pickup: 'pendingPickup',
+  pending_delivery: 'pendingDelivery',
+}
+
 export function OrderStatusTabs() {
   const { status, closed } = useOrderStatus()
+  const badges = useOrderBadges()
   return STATUS_TABS.map((tab, index) => {
     const active = closed ? Boolean(tab.closed) : !tab.closed && tab.status === status
+    const field = BADGE_FIELD_BY_STATUS[tab.status]
+    const rawCount = field ? Number(badges[field] || 0) : 0
+    const badge = rawCount > 0 ? (rawCount > 99 ? '99+' : String(rawCount)) : undefined
     return <button
       key={index}
       type="button"
       className={clsx('order-tab', active && 'active')}
       data-status={tab.status}
       data-closed={tab.closed ? 'true' : undefined}
+      data-badge={badge}
       aria-pressed={active}
       onClick={() => changeStatus(tab.closed ? 'closed' : tab.status)}
     >{tab.label}</button>

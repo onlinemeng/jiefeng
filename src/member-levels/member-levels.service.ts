@@ -16,6 +16,7 @@ export interface MemberLevelRule {
 export interface MemberDayRule {
   day: number;
   title: string;
+  pointsMultiplier: number;
   pointsText: string;
   couponText: string;
   blackGoldText: string;
@@ -31,6 +32,7 @@ export const DEFAULT_MEMBER_LEVELS: MemberLevelRule[] = [
 export const DEFAULT_MEMBER_DAY: MemberDayRule = {
   day: 8,
   title: '洁丰会员日',
+  pointsMultiplier: 2,
   pointsText: '所有会员积分双倍',
   couponText: '可领1张“满100减15”会员日券',
   blackGoldText: '黑金会员额外获得1张取送券',
@@ -98,17 +100,40 @@ export class MemberLevelsService {
   }
 
   async getMemberDay() {
-    if (this.prisma.enabled) return this.readConfig(MemberLevelsService.DAY_KEY, DEFAULT_MEMBER_DAY);
-    return this.memDay ?? { ...DEFAULT_MEMBER_DAY };
+    const raw = this.prisma.enabled
+      ? await this.readConfig<any>(MemberLevelsService.DAY_KEY, DEFAULT_MEMBER_DAY)
+      : (this.memDay ?? { ...DEFAULT_MEMBER_DAY });
+    const parsedMult = Number(raw?.pointsMultiplier);
+    const pointsMultiplier = Number.isFinite(parsedMult) && parsedMult >= 1 && parsedMult <= 10
+      ? Math.round(parsedMult * 100) / 100
+      : (/双倍|2倍/.test(String(raw?.pointsText || '')) ? 2 : 1);
+    return {
+      day: Number(raw?.day) || DEFAULT_MEMBER_DAY.day,
+      title: raw?.title || DEFAULT_MEMBER_DAY.title,
+      pointsMultiplier,
+      pointsText: typeof raw?.pointsText === 'string' ? raw.pointsText : DEFAULT_MEMBER_DAY.pointsText,
+      couponText: typeof raw?.couponText === 'string' ? raw.couponText : DEFAULT_MEMBER_DAY.couponText,
+      blackGoldText: typeof raw?.blackGoldText === 'string' ? raw.blackGoldText : DEFAULT_MEMBER_DAY.blackGoldText,
+    };
   }
 
   async setMemberDay(input: any) {
     const day = Number(input?.day);
     if (!Number.isInteger(day) || day < 1 || day > 28) throw new BadRequestException('会员日须为每月1至28日');
-    const rule = {
+    const pointsText = this.text(input?.pointsText, '会员日积分规则', 100);
+    let pointsMultiplier = /双倍|2倍/.test(pointsText) ? 2 : 1;
+    if (input?.pointsMultiplier !== undefined && input?.pointsMultiplier !== null && input?.pointsMultiplier !== '') {
+      const parsed = Number(input.pointsMultiplier);
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 10) {
+        throw new BadRequestException('会员日积分倍率须在1至10之间');
+      }
+      pointsMultiplier = Math.round(parsed * 100) / 100;
+    }
+    const rule: MemberDayRule = {
       day,
       title: this.text(input?.title, '会员日名称', 30),
-      pointsText: this.text(input?.pointsText, '会员日积分规则', 100),
+      pointsMultiplier,
+      pointsText,
       couponText: this.text(input?.couponText, '会员日优惠券规则', 150),
       blackGoldText: this.text(input?.blackGoldText, '黑金会员日权益', 150),
     };

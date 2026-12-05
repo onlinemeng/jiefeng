@@ -482,6 +482,34 @@ async function main() {
     assert.ok(stubCsv.csv.includes("'=1+1"), 'formula-leading cell must be prefixed with apostrophe');
     console.log('PASS: finance Prisma branch separates cash vs stored fulfillment, prevents recharge double-counting, guards PIN & CSV formula injection.');
 
+    // 第一阶段速赢接口核验：待办订单角标计数、多周期趋势天数、积分手工发放/兑换备注留痕、会员日显式积分倍率（不依赖“双倍”文案正则）。
+    await request('/staff/stats/badges', 'GET', undefined, {}, 403);
+    const badges = await request('/staff/stats/badges');
+    assert.equal(typeof badges.pendingPay, 'number');
+    assert.equal(typeof badges.pendingPickup, 'number');
+    assert.equal(typeof badges.exception, 'number');
+    assert.equal(badges.totalTodo, badges.pendingPay + badges.pendingPickup + badges.exception);
+    const dash14 = await request('/staff/stats/dashboard?days=14');
+    assert.equal(dash14.trend.length, 14);
+    assert.equal(dash14.trendDays, 14);
+    const ptsBefore = (await request(`/staff/marketing/points/${customer.user.id}`)).points;
+    const ptsAdded = await request('/staff/marketing/points/add', 'POST', { userId: customer.user.id, points: 50, remark: '  店庆补发积分  ' });
+    assert.equal(ptsAdded.points, ptsBefore + 50);
+    const ptsRedeemed = await request('/staff/marketing/points/redeem', 'POST', { userId: customer.user.id, points: 20, remark: '兑换洗衣液' });
+    assert.equal(ptsRedeemed.points, ptsBefore + 30);
+    const ptsRecs = await request(`/staff/marketing/points-records/${customer.user.id}`);
+    assert.equal(ptsRecs[0].scene, 'redeem');
+    assert.equal(ptsRecs[0].remark, '兑换洗衣液');
+    assert.equal(ptsRecs[1].scene, 'grant');
+    assert.equal(ptsRecs[1].remark, '店庆补发积分');
+    const savedMd = await request('/staff/marketing/member-day', 'PUT', { day: 18, title: '会员狂欢日', pointsMultiplier: 3, pointsText: '全场尊享多倍积分', couponText: '满100减15', blackGoldText: '送取送券' });
+    assert.equal(savedMd.pointsMultiplier, 3);
+    assert.equal((await request('/staff/marketing/member-day')).pointsMultiplier, 3);
+    // 恢复默认会员日，避免影响 --serve 后续浏览器脚本默认断言。
+    await request('/staff/marketing/member-day', 'PUT', { day: 8, title: '洁丰会员日', pointsMultiplier: 2, pointsText: '所有会员积分双倍', couponText: '可领1张“满100减15”会员日券', blackGoldText: '黑金会员额外获得1张取送券' });
+    checks += 6;
+    console.log('PASS: stage-1 badges, 14d dashboard trend, manual points add/redeem with remarks, and explicit member-day multiplier verified.');
+
     console.log(`PASS: ${checks} local HTTP checks; profiles, orders, deduplication, payment, refund, permissions, garments and statistics.`);
     console.log('Scope: isolated memory backend only; no MySQL migration, real payment, or production data accessed.');
     if (process.argv.includes('--serve')) {

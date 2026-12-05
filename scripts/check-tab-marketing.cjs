@@ -3,10 +3,10 @@
 const { open } = require('./lib/tab-diag.cjs');
 module.exports = async function runTab(target) {
   const d = await open('marketing'); const { page, errors, dialogs, check, settled, eq, sigOf, sigRows, sigOfHtml, shot, assert, PNG } = d;   
-  const CARDS_HTML = '<div class="card"><div class="sec-title">会员日规则</div><div class="ext-row"><span style="line-height:38px">每月</span><input id="mdDay" type="number" min="1" max="28" step="1" style="max-width:90px"><span style="line-height:38px">日</span><input id="mdTitle" type="text" maxlength="30" placeholder="会员日名称"></div><label>积分活动</label><input id="mdPoints" type="text" maxlength="100" placeholder="所有会员积分双倍"><label>会员日优惠券</label><input id="mdCoupon" type="text" maxlength="150" placeholder="可领1张满100减15会员日券"><label>黑金额外权益</label><input id="mdBlackGold" type="text" maxlength="150" placeholder="黑金会员额外获得1张取送券"><button class="btn-gold" type="button">保存会员日规则</button></div>'
+  const CARDS_HTML = '<div class="card"><div class="sec-title">会员日规则</div><div class="ext-row"><span style="line-height:38px">每月</span><input id="mdDay" type="number" min="1" max="28" step="1" style="max-width:90px"><span style="line-height:38px">日</span><input id="mdTitle" type="text" maxlength="30" placeholder="会员日名称"></div><label>会员日积分倍率与活动文案</label><div class="ext-row"><select id="mdMultiplier" aria-label="会员日积分倍率" style="width:165px"><option value="1">常规 1 倍（不翻倍）</option><option value="1.5">1.5 倍积分</option><option value="2" selected>2 倍积分（双倍）</option><option value="3">3 倍积分</option></select><input id="mdPoints" type="text" maxlength="100" placeholder="所有会员积分双倍"></div><label>会员日优惠券</label><input id="mdCoupon" type="text" maxlength="150" placeholder="可领1张满100减15会员日券"><label>黑金额外权益</label><input id="mdBlackGold" type="text" maxlength="150" placeholder="黑金会员额外获得1张取送券"><button class="btn-gold" type="button">保存会员日规则</button></div>'
     + '<div class="card"><div class="sec-title">发放优惠券</div><label>金额券，顾客结算时抵扣商品金额</label><input id="dcUserKey" type="text" placeholder="订单号（JF开头）或用户ID" autocomplete="off"><input id="dcTitle" type="text" placeholder="券标题，如：店庆回馈 · 满100减30" maxlength="30" autocomplete="off"><div class="ext-row"><input id="dcAmount" type="number" min="0.01" step="0.01" placeholder="面额（元）"><input id="dcThreshold" type="number" min="0" step="0.01" placeholder="门槛（元，0=无门槛）"></div><div class="ext-row"><select id="dcDays"><option value="30" selected>30 天有效</option><option value="60">60 天有效</option><option value="90">90 天有效</option></select><button class="btn-primary" type="button">发放</button></div></div>'
     + '<div class="card"><div class="sec-title">推荐有礼</div><label>生成推荐码（老用户推荐新用户下单，双方得优惠）</label><input id="referralUserKey" type="text" placeholder="订单号（JF开头）或用户ID" autocomplete="off"><button class="btn-primary" type="button">生成推荐码</button><div id="referralResult" class="coupon-meta"></div><button class="btn-line" type="button">查看推荐记录</button><div id="referralList" class="coupon-meta"></div></div>';
-  const mdValues = () => page.evaluate(() => ['mdDay', 'mdTitle', 'mdPoints', 'mdCoupon', 'mdBlackGold'].map(id => document.getElementById(id).value));
+  const mdValues = () => page.evaluate(() => ['mdDay', 'mdTitle', 'mdMultiplier', 'mdPoints', 'mdCoupon', 'mdBlackGold'].map(id => document.getElementById(id).value));
   const click = (card, sel) => page.evaluate((c, s) => document.querySelectorAll('#tab-marketing .card')[c].querySelector(s).click(), card, sel);
   try {
     await page.setViewport({ width: 1440, height: 1000 });
@@ -16,7 +16,7 @@ module.exports = async function runTab(target) {
     // Fixture before switching tab (switchTab('marketing') → loadMemberDay).
     await page.evaluate(() => {
       window.toast = (message, ok) => { window.toasts.push([message, ok]); };
-      window.realFetch = window.fetch; window.calls = []; window.toasts = []; window.mode = {}; window.memberDay = { day: 18, title: '会员日', pointsText: '积分双倍', couponText: '满100减15', blackGoldText: '送取送券' };
+      window.realFetch = window.fetch; window.calls = []; window.toasts = []; window.mode = {}; window.memberDay = { day: 18, title: '会员日', pointsMultiplier: 2, pointsText: '积分双倍', couponText: '满100减15', blackGoldText: '送取送券' };
       const json = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
       window.fetch = (url, options) => {
         const u = new URL(String(url)); const p = u.pathname; const m = options && options.method;
@@ -36,25 +36,25 @@ module.exports = async function runTab(target) {
     await page.evaluate(() => switchTab('marketing'));
     await page.waitForFunction(() => document.getElementById('mdTitle').value === '会员日'); await settled();
     eq(await page.evaluate(() => window.calls), [{ kind: 'md-load' }]);
-    assert.deepEqual(await mdValues(), ['18', '会员日', '积分双倍', '满100减15', '送取送券']);
+    assert.deepEqual(await mdValues(), ['18', '会员日', '2', '积分双倍', '满100减15', '送取送券']);
     // Three cards are rendered by React inside #marketingMount: structure must match the pre-React markup.
     assert.equal(await sigOf('#marketingMount'), await sigOfHtml(CARDS_HTML));
     assert.equal(await page.$eval('#dcDays', el => el.value), '30');
     assert.equal(await page.evaluate(() => { const b = document.querySelectorAll('#tab-marketing .card')[0].querySelector('button'); return b.className + '|' + b.textContent; }), 'btn-gold|保存会员日规则');
     check('structure (3 cards), switchTab loads member day into form, dcDays default 30', true);
     // Member day save: PUT body trimmed, success toast; failure toast message[0]; load failure toast.
-    await page.$eval('#mdDay', el => { el.value = '26'; }); await page.$eval('#mdTitle', el => { el.value = '  黑金日  ' }); await page.$eval('#mdPoints', el => { el.value = '' });
+    await page.$eval('#mdDay', el => { el.value = '26'; }); await page.$eval('#mdTitle', el => { el.value = '  黑金日  ' }); await page.select('#mdMultiplier', '3'); await page.$eval('#mdPoints', el => { el.value = '' });
     await click(0, '.btn-gold'); await page.waitForFunction(() => window.calls.length === 2); await settled();
-    eq(await page.evaluate(() => window.calls[1]), { kind: 'md-save', body: { day: 26, title: '黑金日', pointsText: '', couponText: '满100减15', blackGoldText: '送取送券' } });
+    eq(await page.evaluate(() => window.calls[1]), { kind: 'md-save', body: { day: 26, title: '黑金日', pointsMultiplier: 3, pointsText: '', couponText: '满100减15', blackGoldText: '送取送券' } });
     eq(await page.evaluate(() => window.toasts), [['会员日规则已保存', true]]);
     await page.evaluate(() => { window.mode.mdSaveFail = true; window.toasts = []; });
     await click(0, '.btn-gold'); await page.waitForFunction(() => window.toasts.length === 1); await settled();
     eq(await page.evaluate(() => window.toasts), [['会员日日期须在 1-28', false]]);
-    assert.deepEqual(await mdValues(), ['26', '  黑金日  ', '', '满100减15', '送取送券']);
+    assert.deepEqual(await mdValues(), ['26', '  黑金日  ', '3', '', '满100减15', '送取送券']);
     await page.evaluate(() => { window.mode.mdSaveFail = false; window.mode.mdLoadFail = true; window.toasts = []; loadMemberDay(); });
     await page.waitForFunction(() => window.toasts.length === 1); await settled();
     eq(await page.evaluate(() => window.toasts), [['会员日加载失败', false]]);
-    assert.deepEqual(await mdValues(), ['26', '  黑金日  ', '', '满100减15', '送取送券'], 'failed load keeps current values');
+    assert.deepEqual(await mdValues(), ['26', '  黑金日  ', '3', '', '满100减15', '送取送券'], 'failed load keeps current values');
     await page.evaluate(() => { window.mode.mdLoadFail = false; loadMemberDay(); });
     await page.waitForFunction(() => document.getElementById('mdDay').value === '26' && document.getElementById('mdTitle').value === '黑金日');
     check('member day: save PUT body (trimmed, Number), success/failure toasts, load failure keeps values, reload refills', true);

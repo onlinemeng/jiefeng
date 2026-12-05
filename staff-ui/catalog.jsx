@@ -9,12 +9,46 @@ import { createRoot } from 'react-dom/client'
 import { callLegacy } from './kit.jsx'
 import './styles.css'
 
+const PRODUCT_CATEGORIES = [
+  ['', '全部分类'],
+  ['干洗', '干洗'],
+  ['水洗', '水洗'],
+  ['熨烫', '熨烫'],
+  ['鞋包', '鞋包'],
+  ['家纺', '家纺'],
+]
+
 function Toolbar({ view }) {
   const product = view.type === 'product'
   return <div className="catalog-toolbar">
     <button className={'catalog-subtab' + (product ? ' active' : '')} id="catalogTabProduct" onClick={() => callLegacy('setCatalogType', null, 'product')}>洗衣项目</button>
     <button className={'catalog-subtab' + (product ? '' : ' active')} id="catalogTabGroup" onClick={() => callLegacy('setCatalogType', null, 'group')}>团购 / 套餐</button>
     <button className="btn-gold catalog-new" id="catalogNewBtn" onClick={() => callLegacy('newCatalogItem')}>{product ? '+ 新增洗衣项目' : '+ 新增团购 / 套餐'}</button>
+  </div>
+}
+
+function FilterBar({ view }) {
+  const product = view.type === 'product'
+  const activeCat = view.category || ''
+  return <div className="catalog-filter-bar" id="catalogFilterBar">
+    {product ? <div className="catalog-cat-pills" role="group" aria-label="洗衣项目分类筛选">
+      {PRODUCT_CATEGORIES.map(([cat, label]) => <button
+        key={cat || 'all'}
+        type="button"
+        data-catalog-cat={cat || 'all'}
+        className={'user-segment-pill' + (activeCat === cat ? ' active' : '')}
+        onClick={() => callLegacy('setCatalogCategory', null, cat)}
+      >{label}</button>)}
+    </div> : null}
+    <input
+      id="catalogSearch"
+      className="catalog-search-input"
+      type="search"
+      maxLength={60}
+      placeholder={product ? '搜索商品名称或简介…' : '搜索套餐名称或规则…'}
+      value={view.query || ''}
+      onChange={e => callLegacy('setCatalogQuery', null, e.target.value)}
+    />
   </div>
 }
 
@@ -60,8 +94,9 @@ function CatalogList({ view }) {
   else if (view.phase === 'error') content = <div className="coupon-meta">{view.error}</div>
   else {
     const rows = view.rows || []
-    if (view.type === 'product') content = rows.length ? rows.map(p => <ProductRow key={p.id} p={p} />) : <div className="coupon-meta">暂无洗衣项目，点击右上角新增</div>
-    else content = rows.length ? rows.map(g => <GroupRow key={g.id} g={g} />) : <div className="coupon-meta">暂无团购 / 套餐，点击右上角新增</div>
+    const filtered = Boolean(view.category || (view.query && view.query.trim()))
+    if (view.type === 'product') content = rows.length ? rows.map(p => <ProductRow key={p.id} p={p} />) : <div className="coupon-meta">{filtered ? '没有符合筛选条件的洗衣项目' : '暂无洗衣项目，点击右上角新增'}</div>
+    else content = rows.length ? rows.map(g => <GroupRow key={g.id} g={g} />) : <div className="coupon-meta">{filtered ? '没有符合筛选条件的团购 / 套餐' : '暂无团购 / 套餐，点击右上角新增'}</div>
   }
   return <div id="catalogList">{content}</div>
 }
@@ -73,7 +108,14 @@ function ProductForm({ view }) {
     <div className="catalog-grid">
       <div><label>分类（必选）</label><select id="pCategory"><option>干洗</option><option>水洗</option><option>熨烫</option><option>鞋包</option><option>家纺</option></select></div>
       <div><label>商品名称（必填）</label><input id="pName" maxLength="60" placeholder="如：羽绒服（短款）" /></div>
-      <div><label>图标 / 图片 URL</label><input id="pImage" maxLength="500" placeholder="emoji 或 /uploads/..." /></div>
+      <div>
+        <label>图标 / 图片 URL</label>
+        <div className="catalog-image-field">
+          <input id="pImage" maxLength="500" placeholder="emoji 或 /uploads/..." onInput={e => callLegacy('previewCatalogImage', null, 'product', e.target.value)} />
+          <label className="mini-btn g-photo-btn catalog-upload-btn">上传图片<input id="pImageFile" type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e => callLegacy('uploadCatalogImage', null, 'pImage', e.target)} /></label>
+        </div>
+        {view.productImgPreview ? <img id="pImagePreview" className="catalog-img-preview" src={view.productImgPreview} alt="商品图片预览" /> : null}
+      </div>
       <div><label>价格（元，必填）</label><input id="pPrice" type="number" min="0.01" step="0.01" placeholder="42" /></div>
       <div><label>服务周期</label><input id="pCycle" maxLength="50" placeholder="约 3 天" /></div>
       <div><label>排序（小在前）</label><input id="pSort" type="number" min="0" step="1" placeholder="1" /></div>
@@ -96,7 +138,14 @@ function GroupForm({ view }) {
     <div className="sec-title" id="groupFormTitle">{view.groupTitle}</div>
     <div className="catalog-grid">
       <div><label>套餐名称（必填）</label><input id="gName" maxLength="80" placeholder="如：日常衣物任洗 3 件套餐" /></div>
-      <div><label>图标 / 图片 URL</label><input id="gImage" maxLength="500" placeholder="emoji 或 /uploads/..." /></div>
+      <div>
+        <label>图标 / 图片 URL</label>
+        <div className="catalog-image-field">
+          <input id="gImage" maxLength="500" placeholder="emoji 或 /uploads/..." onInput={e => callLegacy('previewCatalogImage', null, 'group', e.target.value)} />
+          <label className="mini-btn g-photo-btn catalog-upload-btn">上传图片<input id="gImageFile" type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e => callLegacy('uploadCatalogImage', null, 'gImage', e.target)} /></label>
+        </div>
+        {view.groupImgPreview ? <img id="gImagePreview" className="catalog-img-preview" src={view.groupImgPreview} alt="套餐图片预览" /> : null}
+      </div>
       <div><label>售价（元，必填）</label><input id="gPrice" type="number" min="0.01" step="0.01" placeholder="59" /></div>
       <div><label>原价（元）</label><input id="gOriginal" type="number" min="0" step="0.01" placeholder="90" /></div>
       <div><label>覆盖件数（必填）</label><input id="gPieces" type="number" min="1" step="1" placeholder="3" /></div>
@@ -118,7 +167,7 @@ function GroupForm({ view }) {
   </div>
 }
 
-const INITIAL = { type: 'product', phase: 'loading', rows: null, error: '', form: '', formSeq: 0, productTitle: '新增洗衣项目', groupTitle: '新增团购 / 套餐' }
+const INITIAL = { type: 'product', phase: 'loading', rows: null, error: '', form: '', formSeq: 0, productTitle: '新增洗衣项目', groupTitle: '新增团购 / 套餐', category: '', query: '', productImgPreview: '', groupImgPreview: '' }
 
 function CatalogTab() {
   const [view, setView] = React.useState(INITIAL)
@@ -136,6 +185,7 @@ function CatalogTab() {
   }, [view.formSeq])
   return <div className="card">
     <Toolbar view={view} />
+    <FilterBar view={view} />
     <CatalogList view={view} />
     <ProductForm view={view} />
     <GroupForm view={view} />

@@ -126,11 +126,17 @@ export class StatsService {
     return Array.from(dailyMap.entries()).map(([date, data]) => ({ date, ...data }));
   }
 
-  /** 热门商品 TOP N；按所有订单明细件数统计，不限支付状态。 */
+  /** 热门商品 TOP N；仅统计有效订单明细（排除已取消与已退款订单），反映真实有效服务热度。 */
   async getTopProducts(limit = 5) {
     if (this.prisma.enabled) {
       const items = await this.prisma.orderItem.groupBy({
         by: ['productId', 'nameSnap'],
+        where: {
+          order: {
+            status: { not: 'cancelled' },
+            payStatus: { not: 'refunded' },
+          },
+        },
         _sum: { qty: true },
         orderBy: { _sum: { qty: 'desc' } },
         take: limit,
@@ -144,6 +150,7 @@ export class StatsService {
 
     const totals = new Map<string, { productId: string; name: string; totalQty: number }>();
     for (const order of this.orders.listForStatistics()) {
+      if (order.status === 'cancelled' || order.payStatus === 'refunded') continue;
       for (const item of order.items || []) {
         const key = `${item.productId}:${item.nameSnap}`;
         const current = totals.get(key) || { productId: item.productId, name: item.nameSnap, totalQty: 0 };
@@ -167,10 +174,28 @@ export class StatsService {
     return Array.from(totals, ([status, count]) => ({ status, count }));
   }
 
+  /** 门店待处理订单角标计数（供导航与订单页签轻量轮询） */
+  async getBadges() {
+    const dist = await this.getStatusDistribution();
+    const map = new Map(dist.map((row) => [row.status, row.count]));
+    const pendingPay = map.get('pending_pay') || 0;
+    const pendingPickup = map.get('pending_pickup') || 0;
+    const exception = map.get('exception') || 0;
+    const pendingDelivery = map.get('pending_delivery') || 0;
+    return {
+      pendingPay,
+      pendingPickup,
+      exception,
+      pendingDelivery,
+      totalTodo: pendingPay + pendingPickup + exception,
+    };
+  }
+
   /** 完整看板数据 */
-  async getDashboard() {
+  async getDashboard(days = 7) {
+    const safeDays = Math.min(Math.max(Number(days) || 7, 1), 30);
     const [today, trend, topProducts, statusDist] = await Promise.all([
-      this.getToday(), this.getTrend(7), this.getTopProducts(5), this.getStatusDistribution(),
+      this.getToday(), this.getTrend(safeDays), this.getTopProducts(5), this.getStatusDistribution(),
     ]);
     const allOrders = this.prisma.enabled
       ? await this.prisma.washOrder.findMany({
@@ -179,9 +204,9 @@ export class StatsService {
         })
       : this.orders.listForStatistics().filter((order) => this.dateKey(order.createdAt) === today.date);
     return {
-      today, trend, topProducts, statusDist,
+      today, trend, topProducts, statusDist, trendDays: safeDays,
       sourceBreakdown: this.sourceBreakdown(allOrders),
-      sourceBreakdownNote: '来源按是否关联线下顾客档案/门店代录来源区分；收入与订单数仅计已收款，已退款和未收款不计。today/trend 按北京时间创建日期统计；热门商品按所有订单明细件数统计，不限支付状态。',
+      sourceBreakdownNote: '来源按是否关联线下顾客档案/门店代录来源区分；收入与订单数仅计已收款，已退款和未收款不计。today/trend 按北京时间创建日期统计；热门商品排除已取消与已退款订单。',
     };
   }
 }

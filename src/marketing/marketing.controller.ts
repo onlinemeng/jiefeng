@@ -61,16 +61,18 @@ export class MarketingController {
     return this.marketing.setPointsRule(Number(body?.yuanFen), Number(body?.points));
   }
 
-  /** 增加积分 */
+  /** 增加积分（门店发放/活动补发） */
   @Post('points/add')
-  addPoints(@Body() body: { userId: string; points: number }) {
-    return this.marketing.addPoints(body.userId, body.points);
+  addPoints(@Body() body: { userId: string; points: number; remark?: string }) {
+    const remark = typeof body?.remark === 'string' && body.remark.trim() ? body.remark.trim().slice(0, 100) : undefined;
+    return this.marketing.addPoints(body?.userId, Number(body?.points), 'grant', remark);
   }
 
   /** 兑换积分（扣减） */
   @Post('points/redeem')
-  redeemPoints(@Body() body: { userId: string; points: number }) {
-    return this.marketing.redeemPoints(body.userId, body.points);
+  redeemPoints(@Body() body: { userId: string; points: number; remark?: string }) {
+    const remark = typeof body?.remark === 'string' && body.remark.trim() ? body.remark.trim().slice(0, 100) : undefined;
+    return this.marketing.redeemPoints(body?.userId, Number(body?.points), 'redeem', remark);
   }
 
   /* ---------- 推荐有礼 ---------- */

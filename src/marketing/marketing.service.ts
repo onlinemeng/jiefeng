@@ -641,11 +641,16 @@ export class MarketingService {
     const member = await this.memberLevels.getCurrentLevel(userId, undefined, maxRechargeFen);
     // 本单先按支付前等级送分，再累计消费；达到门槛后下一单自动使用新倍率。
     const base = Math.floor(paidFen / rule.yuanFen) * rule.points;
-    const isMemberDay = new Date().getDate() === memberDay.day && /双倍/.test(memberDay.pointsText);
-    const earned = Math.floor(base * member.pointsMultiplier * (isMemberDay ? 2 : 1));
+    const rawDayMult = Number((memberDay as any)?.pointsMultiplier);
+    const dayMultiplier = Number.isFinite(rawDayMult) && rawDayMult >= 1
+      ? rawDayMult
+      : (/双倍/.test(memberDay.pointsText) ? 2 : 1);
+    const isMemberDayBonus = new Date().getDate() === memberDay.day && dayMultiplier > 1;
+    const earned = Math.floor(base * member.pointsMultiplier * (isMemberDayBonus ? dayMultiplier : 1));
     await this.memberLevels.recordPaidOrder(userId, orderId, paidFen);
     if (earned <= 0) return { awarded: 0 };
-    const remark = `消费 ${orderNo} · ${member.name}${member.pointsMultiplier}倍${isMemberDay ? ' · 会员日双倍' : ''}`;
+    const dayBonusLabel = dayMultiplier === 2 ? '双倍' : `${dayMultiplier}倍`;
+    const remark = `消费 ${orderNo} · ${member.name}${member.pointsMultiplier}倍${isMemberDayBonus ? ` · 会员日${dayBonusLabel}` : ''}`;
 
     if (this.prisma.enabled) {
       try {

@@ -147,6 +147,8 @@ async function main() {
           { amountFen: 20000, balanceFen: 20000, status: 'active', note: '活动赠送', createdAt: '2026-11-01T08:00:00Z' },
           { amountFen: 5000, balanceFen: 5000, status: 'expired', note: '', createdAt: '2026-11-10T08:00:00Z' }
         ] });
+        if (parsed.pathname.endsWith('/points/add')) return json({ id: body.userId, points: 351 });
+        if (parsed.pathname.endsWith('/points/redeem')) return json({ id: body.userId, points: 331 });
         if (parsed.pathname.endsWith('/points/fixture-user')) return json({ points: 321 });
         if (parsed.pathname.endsWith('/points-records/fixture-user')) return json(window.mqEmpty ? [] : [
           { createdAt: '2026-11-20T08:00:00Z', scene: 'order', remark: '订单完成', delta: 10, balanceAfter: 321, orderNo: 'JF-FIXTURE-ONLINE' },
@@ -286,6 +288,23 @@ async function main() {
     await page.click(`${STORED} > .btn-primary`);
     await page.waitForSelector('#storedResult .stored-balance');
     assert.equal(await page.$eval('#storedKey', el => el.value), 'fixture-user');
+    // 积分手工发放与兑换扣减（防重入 + 成功后重查明细 + 清空数量与备注）。
+    await mqCalls();
+    await page.type('#prAdjustPoints', '30');
+    await page.type('#prAdjustRemark', '活动补发');
+    clearDialogs(); await setDialogPlan([{ action: 'hold' }]);
+    await page.click('#prAdjustSubmit');
+    await page.waitForSelector('#jfDialogRoot .jf-dialog');
+    await page.evaluate(() => { submitPointsAdjust(); submitPointsAdjust(); });
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('jfDialogRoot').hidden && !pointsAdjustBusy);
+    assert.deepEqual(await mqCalls(), []);
+    await page.click('#prAdjustSubmit');
+    await page.waitForFunction(() => document.getElementById('prAdjustPoints').value === '' && document.querySelector('#pointsRecordsResult .flow-row'));
+    assert.deepEqual((await mqCalls()).slice(0, 2), [
+      { path: '/api/staff/orders/JF-FIXTURE-GRANT', search: '', method: 'GET', body: null },
+      { path: '/api/staff/marketing/points/add', search: '', method: 'POST', body: { userId: 'fixture-user', points: 30, remark: '活动补发' } },
+    ]);
     await page.evaluate(() => { window.fetch = window.mqRealFetch; window.mqEmpty = false; });
     // 规则工作区（React member-rules）用浏览器响应夹具验证等级配置、积分规则与客群标签。
     await page.click('#memberWorkspaceTabsMount [data-member-tab="rules"]');

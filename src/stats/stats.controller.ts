@@ -11,8 +11,15 @@ export class StatsController {
 
   /** 完整看板数据（今日 + 趋势 + 热门商品 + 状态分布） */
   @Get('dashboard')
-  dashboard() {
-    return this.stats.getDashboard();
+  dashboard(@Query('days') days?: string) {
+    const n = days ? Math.min(Math.max(parseInt(days, 10) || 7, 1), 30) : 7;
+    return this.stats.getDashboard(n);
+  }
+
+  /** 门店待处理订单角标计数（待支付 / 待取衣 / 异常 / 待送回） */
+  @Get('badges')
+  badges() {
+    return this.stats.getBadges();
   }
 
   /** 今日实时数据 */

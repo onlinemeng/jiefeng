@@ -111,6 +111,19 @@ function PointsCard({ view }) {
         </div>) : <div className="coupon-meta" style={{ marginTop: 6 }}>暂无积分明细</div>}
       </> : null}
     </div>
+    <div className="member-operation-divider">
+      <label>门店积分发放 / 线下兑换扣减</label>
+      <p className="member-field-note">按上方用户标识手工补发积分或登记线下积分礼品兑换。</p>
+      <div className="member-points-ops">
+        <select id="prAdjustMode" aria-label="积分操作类型" value={view.prAdjustMode || 'grant'} onChange={event => callLegacy('updateMemberQueryField', 'jf:member-query-field', 'prAdjustMode', event.currentTarget.value)}>
+          <option value="grant">发放积分（+）</option>
+          <option value="redeem">兑换扣减（−）</option>
+        </select>
+        <input id="prAdjustPoints" type="number" min="1" step="1" placeholder="积分数量" autoComplete="off" value={view.prAdjustPoints || ''} onChange={event => callLegacy('updateMemberQueryField', 'jf:member-query-field', 'prAdjustPoints', event.currentTarget.value)} />
+        <input id="prAdjustRemark" type="text" maxLength={50} placeholder="备注（选填）" autoComplete="off" value={view.prAdjustRemark || ''} onChange={event => callLegacy('updateMemberQueryField', 'jf:member-query-field', 'prAdjustRemark', event.currentTarget.value)} />
+        <button type="button" className="btn-line" id="prAdjustSubmit" onClick={() => run('submitPointsAdjust', 'jf:points-adjust')}>执行变动</button>
+      </div>
+    </div>
   </div>
 }
 

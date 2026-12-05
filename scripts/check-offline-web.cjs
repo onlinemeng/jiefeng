@@ -59,6 +59,13 @@ async function main() {
     assert.deepEqual(pages.map(p => p.id), expectPages);
     assert.ok(pages.every(p => p.inMain), 'every .tab-page must be parsed inside #workspace: ' + JSON.stringify(pages));
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.tab-page')].filter(p => getComputedStyle(p).display !== 'none').map(p => p.id)), [], 'locked layout hides all tab pages');
+    // 密钥登录预校验：错误密钥必须拦截在锁定态并提示，不得盲目写入 localStorage 解锁页面。
+    await page.type('#staffKey', 'wrong-invalid-staff-key');
+    await page.evaluate(() => saveKey());
+    assert.equal(await page.$eval('#layout', el => el.classList.contains('locked')), true, 'invalid staff key must remain locked');
+    assert.equal(await page.evaluate(() => localStorage.getItem('jf_staff_key')), null, 'invalid staff key must not persist');
+    assert.ok((await page.$eval('#msg', el => el.textContent)).length > 0, 'invalid staff key shows error toast');
+    await page.$eval('#staffKey', el => { el.value = ''; });
     await page.type('#staffKey', 'offline-verification-only');
     await page.evaluate(() => saveKey());
     for (const name of expectPages.map(id => id.slice(4))) {
@@ -192,6 +199,7 @@ async function main() {
     assert.equal(await page.evaluate(() => currentOrder.payStatus), 'paid');
     assert.equal(await page.$eval('#orderInfoCard', el => el.classList.contains('hidden')), false);
     assert.ok((await page.$eval('#oMeta', el => el.textContent)).includes('浏览器现金收款'));
+    assert.ok((await page.$eval('#oMeta', el => el.textContent)).includes('费用构成：商品小计'), 'order detail displays itemized fee breakdown');
     // 收款后订单重新发布（seq 递增整体重挂载）：收款框消失，出现“确认收衣”与线下退款入口。
     assert.equal(await page.$('#offlinePaySubmit'), null);
     assert.deepEqual(await page.$$eval('#oActions > button', buttons => buttons.map(button => [button.className, button.textContent])), [['btn-gold', '确认收衣'], ['btn-line', '标记异常'], ['btn-line', '登记已线下退款']]);
@@ -610,6 +618,12 @@ async function main() {
     assert.equal(await page.$eval('#topProducts .product-item:last-child .product-rank', el => el.textContent), String(report.topProducts.length));
     assert.ok((await page.$eval('#trendChart', el => el.textContent)).includes(report.trend[report.trend.length - 1].date.slice(5)));
     assert.ok((await page.$eval('#trendChart .trend-bar', bar => bar.style.height)).endsWith('%'));
+    assert.match(await page.$eval('#stAvg', el => el.textContent), /^\d+\.\d{2}$/, 'avg order value keeps 2 decimal places');
+    assert.equal(await page.$$eval('#statusFunnel .stats-funnel-item', items => items.length), 8, 'status funnel renders 8 operational stages');
+    await page.evaluate(() => setStatsTrendDays(14));
+    await page.waitForFunction(() => document.querySelectorAll('#trendChart .trend-bar').length === 14);
+    await page.evaluate(() => setStatsTrendDays(7));
+    await page.waitForFunction(() => document.querySelectorAll('#trendChart .trend-bar').length === 7);
     for (const width of [1280, 390]) {
       await page.setViewport({ width, height: 1000 });
       const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, view: innerWidth }));

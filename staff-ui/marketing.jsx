@@ -17,7 +17,16 @@ function MemberDayCard() {
       <span style={{ lineHeight: '38px' }}>日</span>
       <input id="mdTitle" type="text" maxLength={30} placeholder="会员日名称" />
     </div>
-    <label>积分活动</label><input id="mdPoints" type="text" maxLength={100} placeholder="所有会员积分双倍" />
+    <label>会员日积分倍率与活动文案</label>
+    <div className="ext-row">
+      <select id="mdMultiplier" defaultValue="2" aria-label="会员日积分倍率" style={{ width: '165px' }}>
+        <option value="1">常规 1 倍（不翻倍）</option>
+        <option value="1.5">1.5 倍积分</option>
+        <option value="2">2 倍积分（双倍）</option>
+        <option value="3">3 倍积分</option>
+      </select>
+      <input id="mdPoints" type="text" maxLength={100} placeholder="所有会员积分双倍" />
+    </div>
     <label>会员日优惠券</label><input id="mdCoupon" type="text" maxLength={150} placeholder="可领1张满100减15会员日券" />
     <label>黑金额外权益</label><input id="mdBlackGold" type="text" maxLength={150} placeholder="黑金会员额外获得1张取送券" />
     <button className="btn-gold" type="button" onClick={() => callLegacy('saveMemberDay')}>保存会员日规则</button>

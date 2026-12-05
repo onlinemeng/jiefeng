@@ -18,10 +18,14 @@ const destinations = [
 
 function AppNavigation() {
   const [active, setActive] = React.useState('redeem')
+  const [badges, setBadges] = React.useState({ totalTodo: 0, exception: 0 })
   React.useEffect(() => {
     const sync = (event) => {
       const current = event?.detail?.name || document.querySelector('.tab-btn.active[data-tab]')?.dataset.tab
       if (current) setActive(current)
+    }
+    const syncBadges = (event) => {
+      if (event?.detail) setBadges(event.detail)
     }
     const onRequest = event => {
       const name = event.detail?.name
@@ -42,17 +46,37 @@ function AppNavigation() {
     }
     window.addEventListener('jf:tab-change', sync)
     window.addEventListener('jf:navigate', onRequest)
+    window.addEventListener('jf:order-badges', syncBadges)
     sync()
-    return () => { window.removeEventListener('jf:tab-change', sync); window.removeEventListener('jf:navigate', onRequest) }
+    if (typeof window.publishOrderBadges === 'function') window.publishOrderBadges()
+    return () => {
+      window.removeEventListener('jf:tab-change', sync)
+      window.removeEventListener('jf:navigate', onRequest)
+      window.removeEventListener('jf:order-badges', syncBadges)
+    }
   }, [])
 
   return <nav className="jf-nav" aria-label="后台功能导航">
-    {destinations.map(([id, label, icon]) => <Button key={id} asChild variant="ghost" className="jf-nav-button" aria-current={active === id ? 'page' : undefined}>
-      <button type="button" className={`tab-btn${active === id ? ' active' : ''}`} data-tab={id} aria-pressed={active === id} onClick={() => window.dispatchEvent(new CustomEvent('jf:navigate', { detail: { name: id } }))}>
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
-        <span>{label}</span>
-      </button>
-    </Button>)}
+    {destinations.map(([id, label, icon]) => {
+      const orderTodo = id === 'order' && Number(badges.totalTodo) > 0
+        ? (badges.totalTodo > 99 ? '99+' : String(badges.totalTodo))
+        : undefined
+      const badgeTone = id === 'order' && Number(badges.exception) > 0 ? 'danger' : undefined
+      return <Button key={id} asChild variant="ghost" className="jf-nav-button" aria-current={active === id ? 'page' : undefined}>
+        <button
+          type="button"
+          className={`tab-btn${active === id ? ' active' : ''}`}
+          data-tab={id}
+          data-badge={orderTodo}
+          data-badge-tone={badgeTone}
+          aria-pressed={active === id}
+          onClick={() => window.dispatchEvent(new CustomEvent('jf:navigate', { detail: { name: id } }))}
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
+          <span>{label}</span>
+        </button>
+      </Button>
+    })}
   </nav>
 }
 

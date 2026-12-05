@@ -18,6 +18,19 @@ const when = value => String(value || '').slice(0, 16).replace('T', ' ')
 const formatAddress = address => (typeof window.formatOrderAddress === 'function' ? window.formatOrderAddress(address) : '')
 const isOfflineOrder = order => Boolean(order.customerProfileId || order.source && order.source !== 'miniprogram')
 
+function FeeBreakdown({ order }) {
+  if (typeof order.goodsFen !== 'number') return null
+  const parts = [`商品小计 ${fen(order.goodsFen)}`]
+  const deliv = Number(order.deliveryFen || 0)
+  const waived = Number(order.deliveryFreeFen || 0)
+  const coupon = Number(order.couponFen || 0)
+  if (deliv > 0) parts.push(`取送费 +${fen(deliv)}`)
+  else if (waived > 0) parts.push(`取送费 ¥0.00（会员减免 -${fen(waived)}）`)
+  else parts.push(order.pickupType === 'home' ? '上门免配送费' : '到店免配送费')
+  if (coupon > 0) parts.push(`优惠券抵扣 -${fen(coupon)}${order.couponTitle ? `（${order.couponTitle}）` : ''}`)
+  return <>费用构成：{parts.join(' · ')}<br /></>
+}
+
 function OrderMeta({ order, isGroupOrder, offline }) {
   const customer = order.customer || {}
   const channel = PAY_CHANNEL_TEXT[order.payment?.channel || order.payChannel] || order.payment?.channel || order.payChannel || '未收款'
@@ -45,6 +58,7 @@ function OrderMeta({ order, isGroupOrder, offline }) {
       取送：{order.pickupType === 'home' ? '上门取送' : '到店自送'}<br />
       {order.pickupType === 'home' ? <div><b>预约取衣：</b>{order.etaText ? order.etaText : '未记录预约时段'}</div> : null}
       {order.pickupType === 'home' ? <div className="order-detail-address"><b>下单地址：</b>{addressText ? addressText : '未填写地址'}{order.address?.contact ? ' · 联系人：' + order.address.contact : ''}{order.address?.phone ? ' · 电话：' + order.address.phone : ''}</div> : null}
+      <FeeBreakdown order={order} />
     </>}
     金额：{fen(order.payableFen)}（{order.payStatus === 'paid' ? '已支付' : order.payStatus === 'refunded' ? '已退款' : '未支付'}）<br />
     {isGroupOrder && order.couponCode ? <>团购券码：{order.couponCode}<br /></> : null}
